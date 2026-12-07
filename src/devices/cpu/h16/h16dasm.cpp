@@ -83,8 +83,9 @@ void h16_disassembler::format_register_to_register(std::ostream &stream, u8 rr) 
 	format_register(stream, 0, rr & 0x0f);
 }
 
-void h16_disassembler::format_register_list(std::ostream &stream, u16 rl) const
+void h16_disassembler::format_register_list(std::ostream &stream, u16 rl, char bank) const
 {
+	const char *const reg = bank == 'C' ? "CR" : bank == 'P' ? "PR" : "R";
 	stream << "[";
 	bool first = false;
 	for (int n = 0; n < 16; n++)
@@ -101,11 +102,11 @@ void h16_disassembler::format_register_list(std::ostream &stream, u16 rl) const
 			m--;
 			if (m > n)
 			{
-				util::stream_format(stream, "R%d-R%d", n, m);
+				util::stream_format(stream, "%s%d-%s%d", reg, n, reg, m);
 				n = m;
 			}
 			else
-				util::stream_format(stream, "R%d", n);
+				util::stream_format(stream, "%s%d", reg, n);
 		}
 	}
 	stream << "]";
@@ -115,14 +116,11 @@ u8 h16_disassembler::get_cr_size(u8 cr) const
 {
 	switch (cr)
 	{
-	case 0x01: case 0x80: case 0x81:
+	case 0x01: case 0x20: case 0x80: case 0x81:
 		return 0;
 
-	case 0x20: case 0xa0:
-		return 1;
-
 	default:
-		return 2;
+		return std::min<u8>(BIT(cr, 5, 2), 2);
 	}
 }
 
@@ -258,8 +256,20 @@ void h16_disassembler::dasm_displacement(std::ostream &stream, offs_t &pc, const
 	}
 }
 
+u8 h16_disassembler::dasm_ea_prefix(offs_t &pc, const data_buffer &opcodes, u8 ea, char &bank) const
+{
+	// Only the last prefix selects the bank.
+	while ((ea & 0x7b) == 0x70)
+	{
+		bank = BIT(ea, 2) ? 'P' : 'C';
+		ea = opcodes.r8(pc++);
+	}
+	return ea;
+}
+
 void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disassembler::data_buffer &opcodes, u8 ea, char bank, h16_disassembler::ea_mode mode, u8 sz) const
 {
+	ea = dasm_ea_prefix(pc, opcodes, ea, bank) & 0x7f;
 	if (ea < 0x10)
 	{
 		// Register indirect
@@ -294,12 +304,6 @@ void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 	}
 	else switch (ea)
 	{
-	case 0x70:
-		// Current bank
-		ea = opcodes.r8(pc++);
-		dasm_ea(stream, pc, opcodes, ea & 0x7f, 'C', mode, sz);
-		break;
-
 	case 0x71:
 		// Immediate (Imm8)
 		switch (mode)
@@ -392,12 +396,6 @@ void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 			stream << "<RIE>";
 			break;
 		}
-		break;
-
-	case 0x74:
-		// Previous bank
-		ea = opcodes.r8(pc++);
-		dasm_ea(stream, pc, opcodes, ea & 0x7f, 'P', mode, sz);
 		break;
 
 	case 0x75:
@@ -575,11 +573,14 @@ void h16_disassembler::dasm_eas_ead(std::ostream &stream, offs_t &pc, const h16_
 
 void h16_disassembler::dasm_eas_ead(std::ostream &stream, offs_t &pc, const h16_disassembler::data_buffer &opcodes, h16_disassembler::ea_mode smode, h16_disassembler::ea_mode dmode, u8 szs, u8 szd) const
 {
-	const offs_t pcs = pc;
+	char bank = 0;
 	u8 eas = opcodes.r8(pc++);
-	dasm_ea(stream, pc, opcodes, eas & 0x7f, 0, smode, szs);
+	const bool accumulator = BIT(eas, 7);
+	eas = dasm_ea_prefix(pc, opcodes, eas, bank);
+	const offs_t pcs = pc - 1;
+	dasm_ea(stream, pc, opcodes, eas & 0x7f, bank, smode, szs);
 	stream << ", ";
-	u8 ead = BIT(eas, 7) ? 0x40 : opcodes.r8(pc++);
+	u8 ead = accumulator ? 0x40 : opcodes.r8(pc++);
 	dasm_ea(stream, pc, opcodes, ead & 0x7f, 0, dmode, szd);
 
 	// Reinterpret PC-relative source offsets by working backwards
@@ -696,9 +697,13 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 	case 0x44: case 0x45: case 0x46:
 	case 0x48: case 0x49: case 0x4a:
 	case 0x4c: case 0x4d: case 0x4e:
-		util::stream_format(stream, "%-9s", string_format("%sS.%c", s_basic_ops[BIT(op, 2, 2)], "BWL"[op & 0x03]));
-		dasm_eas_ead(stream, pc, opcodes, ea_mode::SIGNED, ea_mode::DESTINATION, op & 0x03, 2);
+	{
+		const u8 sz = op & 0x03;
+		const bool compare = (op & 0x0c) == 0x08;
+		util::stream_format(stream, "%-9s", string_format("%sS.%c", s_basic_ops[BIT(op, 2, 2)], "BWL"[sz]));
+		dasm_eas_ead(stream, pc, opcodes, ea_mode::SIGNED, compare ? ea_mode::SIGNED : ea_mode::DESTINATION, sz, compare ? sz : 2);
 		break;
+	}
 
 	case 0x50: case 0x51: case 0x52:
 	case 0x54: case 0x55: case 0x56:
@@ -731,7 +736,8 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 		else
 			format_register(stream, 0, xb & 0x0f);
 		stream << ", ";
-		dasm_ea(stream, pc, opcodes, opcodes.r8(pc++) & 0x7f, 0, ea_mode::DESTINATION, op & 0x03);
+		dasm_ea(stream, pc, opcodes, opcodes.r8(pc++) & 0x7f, 0,
+				BIT(op, 3) && BIT(xb, 5, 2) == 3 ? ea_mode::UNSIGNED : ea_mode::DESTINATION, op & 0x03);
 		break;
 	}
 
@@ -739,20 +745,28 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 	{
 		util::stream_format(stream, "%-9s", string_format("STM.%c", "BWL"[op & 0x03]));
 		std::ostringstream eadbuf;
-		dasm_ea(eadbuf, pc, opcodes, opcodes.r8(pc++) & 0x7f, 0, ea_mode::MEMORY, op & 0x03);
-		format_register_list(stream, opcodes.r16(pc));
+		char bank = 0;
+		u8 ea = opcodes.r8(pc++);
+		ea = dasm_ea_prefix(pc, opcodes, ea, bank);
+		dasm_ea(eadbuf, pc, opcodes, ea, bank, ea_mode::MEMORY, op & 0x03);
+		format_register_list(stream, opcodes.r16(pc), bank);
 		pc += 2;
 		util::stream_format(stream, ", %s", eadbuf.str());
 		break;
 	}
 
 	case 0x74: case 0x75: case 0x76:
+	{
 		util::stream_format(stream, "%-9s", string_format("LDM.%c", "BWL"[op & 0x03]));
-		dasm_ea(stream, pc, opcodes, opcodes.r8(pc++) & 0x7f, 0, ea_mode::MEMORY, op & 0x03);
+		char bank = 0;
+		u8 ea = opcodes.r8(pc++);
+		ea = dasm_ea_prefix(pc, opcodes, ea, bank);
+		dasm_ea(stream, pc, opcodes, ea, bank, ea_mode::MEMORY, op & 0x03);
 		stream << ", ";
-		format_register_list(stream, opcodes.r16(pc));
+		format_register_list(stream, opcodes.r16(pc), bank);
 		pc += 2;
 		break;
+	}
 
 	case 0x78: case 0x79: case 0x7a:
 		util::stream_format(stream, "%-9s", string_format("MOVTPE.%c", "BWL"[op & 0x03]));
@@ -824,6 +838,7 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 	case 0xa0: case 0xa1: case 0xa2: case 0xb0: case 0xb1: case 0xb2:
 		util::stream_format(stream, "%-9s", string_format("B%s.%c", BIT(op, 4) ? "NE" : "EQ", "BWL"[op & 0x03]));
 		dasm_branch_disp(stream, pc, opcodes, op & 0x03);
+		flags |= STEP_COND;
 		break;
 
 	case 0xa3: case 0xa7:
@@ -856,6 +871,11 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 	case 0xac: case 0xad: case 0xae: case 0xbc: case 0xbd: case 0xbe:
 		util::stream_format(stream, "%-9s", string_format("EXT%c.%c", "US"[BIT(op, 4)], "WLB"[op & 0x03]));
 		format_register(stream, 0, opcodes.r8(pc++) & 0x0f);
+		break;
+
+	case 0xaf:
+		util::stream_format(stream, "%-9s", "DNEG");
+		dasm_ea(stream, pc, opcodes, opcodes.r8(pc++) & 0x7f, 0, ea_mode::DESTINATION, 0);
 		break;
 
 	case 0xb3:
@@ -961,7 +981,8 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 		break;
 
 	case 0xea: case 0xeb:
-		util::stream_format(stream, "%-9s", string_format("SWAP.%c", "BW"[BIT(op, 0)]));
+		// The operation diagrams give word and long word operands.
+		util::stream_format(stream, "%-9s", string_format("SWAP.%c", "WL"[BIT(op, 0)]));
 		dasm_ea(stream, pc, opcodes, opcodes.r8(pc++) & 0x7f, 0, ea_mode::DESTINATION, BIT(op, 0) + 1);
 		break;
 
@@ -1023,21 +1044,17 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 	{
 		u8 cr = opcodes.r8(pc++);
 		util::stream_format(stream, "%-9s", s_cr_ops[op & 0x07]);
-		if (op >= 0xfb)
+		if (op == 0xfc)
 		{
 			format_cr(stream, cr);
 			stream << ", ";
-		}
-		if (op == 0xfc)
 			dasm_ea(stream, pc, opcodes, opcodes.r8(pc++) & 0x7f, 0, ea_mode::DESTINATION, get_cr_size(cr));
+		}
 		else
 		{
 			dasm_ea(stream, pc, opcodes, opcodes.r8(pc++) & 0x7f, 0, ea_mode::UNSIGNED, get_cr_size(cr));
-			if (op < 0xfb)
-			{
-				stream << ", ";
-				format_cr(stream, cr);
-			}
+			stream << ", ";
+			format_cr(stream, cr);
 		}
 		break;
 	}

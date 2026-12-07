@@ -39,13 +39,14 @@ private:
 	// formatting/disassembly helpers
 	void format_register(std::ostream &stream, char bank, u8 n) const;
 	void format_register_to_register(std::ostream &stream, u8 rr) const;
-	void format_register_list(std::ostream &stream, u16 rl) const;
+	void format_register_list(std::ostream &stream, u16 rl, char bank = 0) const;
 	u8 get_cr_size(u8 cr) const;
 	void format_cr(std::ostream &stream, u8 cr) const;
 	void format_s8(std::ostream &stream, u8 data) const;
 	void format_s16(std::ostream &stream, u16 data) const;
 	void format_s32(std::ostream &stream, u32 data) const;
 	void dasm_displacement(std::ostream &stream, offs_t &pc, const data_buffer &opcodes, u8 sd) const;
+	u8 dasm_ea_prefix(offs_t &pc, const data_buffer &opcodes, u8 ea, char &bank) const;
 	void dasm_ea(std::ostream &stream, offs_t &pc, const h16_disassembler::data_buffer &opcodes, u8 ea, char bank, ea_mode mode, u8 sz) const;
 	void dasm_eas_ead(std::ostream &stream, offs_t &pc, const h16_disassembler::data_buffer &opcodes, ea_mode smode, ea_mode dmode, u8 sz) const;
 	void dasm_eas_ead(std::ostream &stream, offs_t &pc, const h16_disassembler::data_buffer &opcodes, ea_mode smode, ea_mode dmode, u8 szs, u8 szd) const;
