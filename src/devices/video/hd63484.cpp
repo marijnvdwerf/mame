@@ -32,6 +32,8 @@ hd63484_device::hd63484_device(const machine_config &mconfig, const char *tag, d
 	device_video_interface(mconfig, *this),
 	m_display_cb(*this),
 	m_drq_cb(*this),
+	m_irq_cb(*this),
+	m_cud2_cb(*this),
 	m_auto_configure_screen(true),
 	m_external_skew(0),
 	m_ar(0),
@@ -578,6 +580,7 @@ inline void hd63484_device::recompute_parameters()
 		}
 	}
 	screen().configure(htotal, m_vc, visarea, frame_period);
+	update_cud2();
 	if (LOG)
 		logerror("ACRTC: full %dx%d vis (%d, %d)-(%d, %d)\n", htotal, m_vc, visarea.left(), visarea.top(), visarea.right(), visarea.bottom());
 }
@@ -1850,6 +1853,7 @@ void hd63484_device::process_fifo()
 	}
 
 	update_drq();
+	update_irq();
 }
 
 bool hd63484_device::dma_write_ready() const
@@ -1871,6 +1875,46 @@ void hd63484_device::update_drq(bool force)
 		m_drq = drq;
 		m_drq_cb(drq ? ASSERT_LINE : CLEAR_LINE);
 	}
+}
+
+void hd63484_device::update_irq(bool force)
+{
+	const bool irq = (m_sr & m_ccr & 0x00ff) != 0;
+	if (force || m_irq != irq)
+	{
+		m_irq = irq;
+		m_irq_cb(irq ? ASSERT_LINE : CLEAR_LINE);
+	}
+}
+
+void hd63484_device::update_cud2()
+{
+	if (m_cud2_cb.isunset())
+		return;
+
+	// In crosshair mode CUD2 follows the vertical graphic cursor interval.
+	const unsigned mode = m_vreg[0xe8] >> 6;
+	const int skew = BIT(m_omr, 10, 2);
+	const int first = ((m_vreg[0x9a] & 15) << 8) | m_vreg[0x9b];
+	const int last = ((m_vreg[0x9c] & 15) << 8) | m_vreg[0x9d];
+	if (mode != 3 || !BIT(m_omr, 14) || !skew || first > last || last >= m_vc)
+	{
+		m_cud2_timer->adjust(attotime::never);
+		m_cud2_cb(CLEAR_LINE);
+		return;
+	}
+
+	const int x = skew * get_ppmc();
+	const attotime start = screen().time_until_pos(first, x);
+	const attotime end = screen().time_until_pos((last + 1) % m_vc, x);
+	const bool active = end < start;
+	m_cud2_timer->adjust(active ? end : start);
+	m_cud2_cb(active ? ASSERT_LINE : CLEAR_LINE);
+}
+
+TIMER_CALLBACK_MEMBER(hd63484_device::cud2_tick)
+{
+	update_cud2();
 }
 
 void hd63484_device::dma_w(u16 data)
@@ -1934,11 +1978,13 @@ void hd63484_device::video_registers_w(int offset)
 
 			m_ccr = vreg_data;
 			update_drq();
+			update_irq();
 			break;
 
 		case 0x04:
 			logerror("OMR: %04x\n", vreg_data);
 			m_omr = vreg_data;
+			update_cud2();
 			break;
 
 		case 0x06:
@@ -1992,6 +2038,12 @@ void hd63484_device::video_registers_w(int offset)
 			recompute_parameters();
 			break;
 
+		case 0x9a:
+		case 0x9c:
+		case 0xe8:
+			update_cud2();
+			break;
+
 		case 0xc2: // Memory Width Register
 		case 0xca:
 		case 0xd2:
@@ -2036,6 +2088,7 @@ uint16_t hd63484_device::read16(offs_t offset)
 			res = (data & 0xff) << 8;
 			dequeue_r(&data);
 			res |= data & 0xff;
+			update_irq();
 		}
 		else
 			res = video_registers_r(m_ar);
@@ -2079,7 +2132,10 @@ uint8_t hd63484_device::read8(offs_t offset)
 		uint8_t res = 0xff;
 
 		if(m_ar < 2) // FIFO read
+		{
 			dequeue_r(&res);
+			update_irq();
+		}
 		else
 			res = video_registers_r(m_ar & 0xfe) >> (m_ar & 1 ? 0 : 8);
 
@@ -2107,7 +2163,10 @@ void hd63484_device::write8(offs_t offset, uint8_t data)
 			if (m_ar & 1)
 				process_fifo();
 			else
+			{
 				update_drq();
+				update_irq();
+			}
 
 			m_ar ^= 1;
 		}
@@ -2126,6 +2185,7 @@ void hd63484_device::write8(offs_t offset, uint8_t data)
 void hd63484_device::device_start()
 {
 	m_display_cb.resolve();
+	m_cud2_timer = timer_alloc(FUNC(hd63484_device::cud2_tick), this);
 
 	register_save_state();
 }
@@ -2169,11 +2229,15 @@ void hd63484_device::device_reset()
 	memset(m_pram, 0, sizeof(m_pram));
 
 	update_drq(true);
+	update_irq(true);
+	update_cud2();
 }
 
 void hd63484_device::device_post_load()
 {
 	update_drq(true);
+	update_irq(true);
+	update_cud2();
 }
 
 //-------------------------------------------------

@@ -185,6 +185,8 @@ private:
 	void execute_muldiv(const h16::decoded_instruction &insn);
 	void execute_flow(const h16::decoded_instruction &insn);
 	void execute_multiple(const h16::decoded_instruction &insn);
+	void start_string(const h16::decoded_instruction &insn);
+	void string_element();
 	void execute_bank(const h16::decoded_instruction &insn);
 	void execute_port_move(const h16::decoded_instruction &insn);
 	void execute_control(const h16::decoded_instruction &insn);
@@ -223,6 +225,9 @@ private:
 	int m_icount = 0;
 	std::array<u8, 96> m_instruction_bytes{};
 	unsigned m_instruction_length = 0;
+	u16 m_string_registers = 0;
+	u8 m_string_selector = 0;
+	u8 m_string_size = 0;
 };
 
 DECLARE_DEVICE_TYPE(HD641016, hd641016_device)

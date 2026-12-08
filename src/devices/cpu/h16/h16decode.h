@@ -88,13 +88,17 @@ struct control_reg
 	bool supervisor;
 };
 
+// Errata #11: tables 16-9 and 16-10 disagree. Use the byte transfer pending hardware evidence.
+inline constexpr uint8_t ccr_transfer_size = 1;
+inline constexpr unsigned ea_prefix_limit = 32;
+
 inline constexpr control_reg control_registers[] = {
 	{ 0x01, 1, 0x07,       false }, // VBNR
-	{ 0x20, 1, 0x1f,       false }, // CCR
+	{ 0x20, ccr_transfer_size, 0x1f, false }, // CCR
 	{ 0x40, 4, 0xffffffff, false }, // CBNR
 	{ 0x41, 4, 0xffffffff, false }, // BSP
 	{ 0x80, 1, 0xff,       true  }, // BMR
-	{ 0x81, 1, 0x0f,       true  }, // GBNR
+	{ 0x81, 1, 0xff,       true  }, // GBNR
 	{ 0xa0, 2, 0xb71f,     true  }, // SR
 	{ 0xc0, 4, 0xffffff,   true  }, // EBR
 	{ 0xc1, 4, 0xfffc00,   true  }, // RBR
@@ -160,19 +164,19 @@ inline constexpr auto primary_opcodes = [] {
 	sized(0x88, op::or_, enc::two_ea, 4);
 	sized(0x8c, op::neg, enc::ea_dest);
 	sized(0x90, op::not_, enc::ea_dest);
-	put(0x94, op::string, enc::string, 1);
-	put(0x95, op::string, enc::string, 2);
+	put(0x94, op::string, enc::string, 1, 0);
+	put(0x95, op::string, enc::string, 2, 0);
 	sized(0x98, op::branch, enc::relative, 2, flow::branch);
 	put(0x9b, op::jmp, enc::ea_address, 4, 3, flow::branch);
 	sized(0x9c, op::negx, enc::ea_dest);
 	sized(0xa0, op::branch, enc::relative, 2, flow::conditional);
-	put(0xa3, op::dadd, enc::two_ea, 1);
+	put(0xa3, op::dadd, enc::two_ea, 1, 5);
 	sized(0xa4, op::branch, enc::conditional, 3, flow::conditional);
-	put(0xa7, op::dsub, enc::two_ea, 1);
+	put(0xa7, op::dsub, enc::two_ea, 1, 5);
 	sized(0xa8, op::bsr, enc::relative, 4, flow::call);
 	put(0xab, op::jsr, enc::ea_address, 4, 4, flow::call);
 	sized(0xac, op::extu, enc::extend);
-	put(0xaf, op::dneg, enc::ea_dest, 1);
+	put(0xaf, op::dneg, enc::ea_dest, 1, 4);
 	sized(0xb0, op::branch, enc::relative, 2, flow::conditional);
 	put(0xb3, op::xch, enc::reg_reg, 4);
 	sized(0xb4, op::scb, enc::scb, 3, flow::conditional);
@@ -202,7 +206,7 @@ inline constexpr auto primary_opcodes = [] {
 	put(0xec, op::tas, enc::ea_dest, 1);
 	put(0xee, op::mul, enc::multiply, 0, 12);
 	put(0xef, op::div, enc::multiply, 0, 24);
-	put(0xf0, op::reset, enc::none, 0, 2);
+	put(0xf0, op::reset, enc::none, 0, 0);
 	put(0xf1, op::rte, enc::none, 0, 5, flow::return_);
 	put(0xf2, op::trapa, enc::selector, 0, 4, flow::call);
 	put(0xf3, op::trap, enc::selector, 0, 4, flow::conditional_call);
@@ -469,7 +473,7 @@ private:
 		code &= 0x7f;
 		for (unsigned prefixes = 0; code == 0x70 || code == 0x74; ++prefixes)
 		{
-			if (prefixes == 32)
+			if (prefixes == ea_prefix_limit)
 			{
 				fail(decode_error::prefix_limit, previous());
 				return result;

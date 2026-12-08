@@ -82,8 +82,10 @@ void hd641016_device::device_start()
 	m_reset_timer = timer_alloc(FUNC(hd641016_device::release_reset), this);
 	set_icountptr(m_icount);
 
-	state_add(H16_PC, "PC", m_pc).mask(h16::address_mask);
-	state_add(STATE_GENPC, "GENPC", m_pc).mask(h16::address_mask).noshow();
+	const auto get_pc = [this]() { return m_pc; };
+	const auto set_pc = [this](u32 pc) { branch(pc); m_string_size = 0; };
+	state_add<u32>(H16_PC, "PC", get_pc, set_pc).mask(h16::address_mask);
+	state_add<u32>(STATE_GENPC, "GENPC", get_pc, set_pc).mask(h16::address_mask).noshow();
 	state_add(STATE_GENPCBASE, "CURPC", m_ppc).mask(h16::address_mask).noshow();
 	state_add<u32>(H16_SP, "SP", [this]() { return sp(); }, [this](u32 data) { sp() = data; });
 	state_add(H16_SSP, "SSP", m_ssp);
@@ -98,7 +100,7 @@ void hd641016_device::device_start()
 			[this](u16 data) { m_sr = (m_sr & 0xb700) | data; }).mask(0x1f);
 	state_add(STATE_GENFLAGS, "FLAGS", m_sr).mask(SR_MASK).formatstr("%14s").noshow();
 	state_add(H16_BMR, "BMR", m_bmr);
-	state_add(H16_GBNR, "GBNR", m_gbnr).mask(0x0f);
+	state_add(H16_GBNR, "GBNR", m_gbnr);
 	state_add(H16_VBNR, "VBNR", m_vbnr).mask(0x07);
 	for (int n = 0; n < 16; n++)
 		state_add<u32>(H16_R0 + n, string_format("R%d", n),
@@ -137,6 +139,9 @@ void hd641016_device::device_start()
 	save_item(NAME(m_irq_inhibit));
 	save_item(NAME(m_sleeping));
 	save_item(NAME(m_halted));
+	save_item(NAME(m_string_registers));
+	save_item(NAME(m_string_selector));
+	save_item(NAME(m_string_size));
 }
 
 void hd641016_device::device_reset()
@@ -158,6 +163,7 @@ void hd641016_device::device_reset()
 	m_irq_inhibit = false;
 	m_sleeping = false;
 	m_halted = false;
+	m_string_size = 0;
 	m_peripheral_logged = 0;
 	m_reset_timer->adjust(attotime::never);
 	m_reset_out(0);
@@ -167,7 +173,8 @@ u8 hd641016_device::instruction_reader::next_u8()
 {
 	const u8 value = cpu.transfer(cpu.m_pc, 1, false, 0, bus_space::program);
 	cpu.branch(cpu.m_pc + 1);
-	cpu.m_instruction_bytes[cpu.m_instruction_length++] = value;
+	if (cpu.m_instruction_length < cpu.m_instruction_bytes.size())
+		cpu.m_instruction_bytes[cpu.m_instruction_length++] = value;
 	return value;
 }
 
@@ -207,6 +214,7 @@ void hd641016_device::execute_run()
 		m_irq_inhibit = false;
 		if (irq.level)
 		{
+			m_string_size = 0;
 			take_exception(irq.vector, m_pc, nullptr, irq);
 			continue;
 		}
@@ -217,23 +225,30 @@ void hd641016_device::execute_run()
 			break;
 		}
 
-		m_ppc = m_pc;
-		debugger_instruction_hook(m_pc);
-		m_ppc = m_pc;
 		m_exception_taken = false;
-		m_instruction_length = 0;
-		const bool trace = m_sr & SR_T;
+		bool trace = m_sr & SR_T;
 		try
 		{
-			instruction_reader reader{ *this };
-			const auto insn = h16::decode(reader, m_pc);
-			m_icount -= insn.desc.cycles;
-			execute_instruction(insn);
-			if (trace && !m_exception_taken)
+			if (m_string_size)
+				string_element();
+			else
+			{
+				m_ppc = m_pc;
+				debugger_instruction_hook(m_pc);
+				m_ppc = m_pc;
+				m_instruction_length = 0;
+				trace = m_sr & SR_T;
+				instruction_reader reader{ *this };
+				const auto insn = h16::decode(reader, m_pc);
+				m_icount -= insn.desc.cycles;
+				execute_instruction(insn);
+			}
+			if (trace && !m_string_size && !m_exception_taken)
 				take_exception(0x09, m_pc);
 		}
 		catch (const bus_fault &fault)
 		{
+			m_string_size = 0;
 			handle_bus_fault(fault);
 		}
 	}
@@ -250,6 +265,7 @@ void hd641016_device::dma_transfer()
 	catch (const bus_fault &fault)
 	{
 		m_dmac->transfer_error();
+		m_string_size = 0;
 		take_exception(fault.vector == 0x0c ? 0x13 : 0x12, m_pc);
 	}
 }

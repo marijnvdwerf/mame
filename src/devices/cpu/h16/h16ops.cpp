@@ -173,6 +173,26 @@ void hd641016_device::execute_alu(const h16::decoded_instruction &insn)
 	case op::negx:
 		result = arithmetic(0, old, size, true, action == op::negx, false, true);
 		break;
+	case op::dadd:
+	case op::dsub:
+	case op::dneg:
+	{
+		const bool subtract = action != op::dadd;
+		const int direction = subtract ? -1 : 1;
+		const u32 lhs = action == op::dneg ? 0 : old;
+		const u32 rhs = action == op::dneg ? old : source;
+		int low = int(lhs & 15) + direction * (int(rhs & 15) + bool(m_sr & FLAG_X));
+		const bool low_carry = subtract ? low < 0 : low > 9;
+		low -= direction * 10 * low_carry;
+		int high = int(lhs >> 4) + direction * (int(rhs >> 4) + low_carry);
+		const bool carry = subtract ? high < 0 : high > 9;
+		high -= direction * 10 * carry;
+		result = ((high & 15) << 4) | (low & 15);
+		m_sr = (m_sr & ~(FLAG_X | FLAG_C)) | (carry ? FLAG_X | FLAG_C : 0);
+		if (result)
+			m_sr &= ~FLAG_Z;
+		break;
+	}
 	case op::and_:
 		result = old & source;
 		flags_nzvc(result, size);
@@ -302,8 +322,17 @@ void hd641016_device::execute_muldiv(const h16::decoded_instruction &insn)
 void hd641016_device::execute_instruction(const h16::decoded_instruction &insn)
 {
 	using op = h16::operation;
+	if (insn.desc.format == h16::encoding::control && h16::control_register(insn.selector).supervisor && !supervisor()
+			&& (insn.error == h16::decode_error::none || insn.error == h16::decode_error::prefix_limit))
+	{
+		take_exception(0x08, insn.start);
+		return;
+	}
 	if (insn.error == h16::decode_error::prefix_limit)
-		stop_unimplemented("excessive EA prefixes");
+	{
+		take_exception(0x0d, insn.error_pc);
+		return;
+	}
 	if (insn.error != h16::decode_error::none)
 	{
 		const u32 pc = insn.error_pc + (insn.error == h16::decode_error::operand);
@@ -326,6 +355,7 @@ void hd641016_device::execute_instruction(const h16::decoded_instruction &insn)
 	case op::adds: case op::subs: case op::cmps: case op::movs:
 	case op::addx: case op::subx: case op::tst: case op::movf: case op::and_: case op::xor_: case op::or_:
 	case op::neg: case op::not_: case op::negx: case op::extu: case op::exts:
+	case op::dadd: case op::dsub: case op::dneg:
 	case op::xch: case op::mova: case op::swap: case op::tas:
 		execute_alu(insn);
 		break;
@@ -354,8 +384,7 @@ void hd641016_device::execute_instruction(const h16::decoded_instruction &insn)
 	case op::nop: break;
 
 	case op::movtpe: case op::movfpe: stop_unimplemented("E-clock peripheral move");
-	case op::string: stop_unimplemented("string instruction");
-	case op::dadd: case op::dsub: case op::dneg: stop_unimplemented("decimal instruction");
+	case op::string: start_string(insn); break;
 	case op::bfext: case op::bfins: case op::bfsch: case op::bfmov: stop_unimplemented("bit field instruction");
 	case op::illegal: fatalerror("H16: invalid decode dispatch at %06X\n", m_ppc);
 	}

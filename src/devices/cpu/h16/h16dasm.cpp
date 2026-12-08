@@ -7,6 +7,7 @@
 ***************************************************************************/
 
 #include "emu.h"
+#include "h16decode.h"
 #include "h16dasm.h"
 
 h16_disassembler::h16_disassembler()
@@ -116,7 +117,10 @@ u8 h16_disassembler::get_cr_size(u8 cr) const
 {
 	switch (cr)
 	{
-	case 0x01: case 0x20: case 0x80: case 0x81:
+	case 0x20: // CCR width is shared with the executor (errata #11).
+		return h16::ccr_transfer_size == 1 ? 0 : 1;
+
+	case 0x01: case 0x80: case 0x81:
 		return 0;
 
 	default:
@@ -259,16 +263,23 @@ void h16_disassembler::dasm_displacement(std::ostream &stream, offs_t &pc, const
 u8 h16_disassembler::dasm_ea_prefix(offs_t &pc, const data_buffer &opcodes, u8 ea, char &bank) const
 {
 	// Only the last prefix selects the bank.
-	while ((ea & 0x7b) == 0x70)
+	for (unsigned prefixes = 0; (ea & 0x7b) == 0x70; ++prefixes)
 	{
+		if (prefixes == h16::ea_prefix_limit)
+			return 0x7f; // Stop at the last byte inspected.
 		bank = BIT(ea, 2) ? 'P' : 'C';
 		ea = opcodes.r8(pc++);
 	}
 	return ea;
 }
 
-void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disassembler::data_buffer &opcodes, u8 ea, char bank, h16_disassembler::ea_mode mode, u8 sz) const
+bool h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disassembler::data_buffer &opcodes, u8 ea, char bank, h16_disassembler::ea_mode mode, u8 sz) const
 {
+	const auto illegal = [&stream]()
+	{
+		stream << "<RIE>";
+		return false;
+	};
 	ea = dasm_ea_prefix(pc, opcodes, ea, bank) & 0x7f;
 	if (ea < 0x10)
 	{
@@ -290,7 +301,7 @@ void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 		if (mode != ea_mode::ADDRESS && mode != ea_mode::MEMORY && mode != ea_mode::PLAIN_MEMORY)
 			format_register(stream, bank, ea & 0x0f);
 		else
-			stream << "<RIE>";
+			return illegal();
 	}
 	else if (ea < 0x70 && mode != ea_mode::PLAIN_MEMORY && mode != ea_mode::BITFIELD)
 	{
@@ -329,8 +340,7 @@ void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 			break;
 
 		default:
-			stream << "<RIE>";
-			break;
+			return illegal();
 		}
 		break;
 
@@ -361,8 +371,7 @@ void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 			break;
 
 		default:
-			stream << "<RIE>";
-			break;
+			return illegal();
 		}
 		break;
 
@@ -393,8 +402,7 @@ void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 			break;
 
 		default:
-			stream << "<RIE>";
-			break;
+			return illegal();
 		}
 		break;
 
@@ -489,7 +497,7 @@ void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 			stream << ")";
 		}
 		else
-			stream << "<RIE>";
+			return illegal();
 		break;
 	}
 
@@ -518,7 +526,7 @@ void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 			stream << "PC)";
 		}
 		else
-			stream << "<RIE>";
+			return illegal();
 		break;
 	}
 
@@ -555,15 +563,15 @@ void h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 				stream << ")";
 		}
 		else
-			stream << "<RIE>";
+			return illegal();
 		break;
 	}
 
 	default:
 		// Not used
-		stream << "<RIE>";
-		break;
+		return illegal();
 	}
+	return true;
 }
 
 void h16_disassembler::dasm_eas_ead(std::ostream &stream, offs_t &pc, const h16_disassembler::data_buffer &opcodes, h16_disassembler::ea_mode smode, h16_disassembler::ea_mode dmode, u8 sz) const
@@ -578,7 +586,8 @@ void h16_disassembler::dasm_eas_ead(std::ostream &stream, offs_t &pc, const h16_
 	const bool accumulator = BIT(eas, 7);
 	eas = dasm_ea_prefix(pc, opcodes, eas, bank);
 	const offs_t pcs = pc - 1;
-	dasm_ea(stream, pc, opcodes, eas & 0x7f, bank, smode, szs);
+	if (!dasm_ea(stream, pc, opcodes, eas & 0x7f, bank, smode, szs))
+		return;
 	stream << ", ";
 	u8 ead = accumulator ? 0x40 : opcodes.r8(pc++);
 	dasm_ea(stream, pc, opcodes, ead & 0x7f, 0, dmode, szd);
@@ -1058,6 +1067,11 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 		}
 		break;
 	}
+
+	case 0xc0: case 0xc1: case 0xc2: case 0xc3: case 0xc4: case 0xc5: case 0xc6: case 0xc7:
+	case 0xc8: case 0xc9: case 0xca: case 0xcb: case 0xcc: case 0xcd: case 0xce: case 0xcf:
+		util::stream_format(stream, "{EMU.%02X}", BIT(op, 3) ? 0x0b : 0x0a);
+		break;
 
 	case 0xfd:
 		stream << "ICBN";

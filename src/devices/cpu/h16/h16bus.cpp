@@ -111,17 +111,13 @@ u32 hd641016_device::transfer(u32 address, unsigned size, bool write, u32 value,
 		const auto [type, select] = bus_decode(physical, kind);
 		if (type == region::ram)
 		{
-			if (!privileged && (m_bmr & BMR_RAM_LEVEL))
-			{
-				const u16 access = wrap_ram ? (write ? 0x10 : 0x18) : (write ? 0x14 : 0x15);
-				throw bus_fault{ 0x0c, access, 0 };
-			}
-
-			const unsigned bytes = std::min(remaining, 4 - (physical & 3));
+			// A transfer entering RAM from outside keeps the external byte/word sequence.
+			const unsigned bytes = wrap_ram ? std::min(remaining, 4 - (physical & 3)) :
+					(!(physical & 1) && remaining >= 2 ? 2 : 1);
 			const unsigned shift = 8 * (4 - (physical & 3) - bytes);
 			const u32 mask = size_mask(bytes);
 			const u32 local = physical & 0x3fc;
-			m_icount -= 2;
+			m_icount -= wrap_ram ? 2 : 3;
 			if (ram_bank_visible(physical))
 			{
 				if (write)
@@ -131,6 +127,11 @@ u32 hd641016_device::transfer(u32 address, unsigned size, bool write, u32 value,
 			}
 			else
 				result = u32(u64(result) << (8 * bytes));
+			if (!privileged && (m_bmr & BMR_RAM_LEVEL))
+			{
+				const u16 access = wrap_ram ? (write ? 0x10 : 0x18) : (write ? 0x14 : 0x15);
+				throw bus_fault{ 0x0c, access, 0 };
+			}
 			address += bytes;
 			remaining -= bytes;
 			continue;
@@ -146,8 +147,6 @@ u32 hd641016_device::transfer(u32 address, unsigned size, bool write, u32 value,
 
 		if (type == region::io)
 		{
-			if (!privileged)
-				throw bus_fault{ 0x0c, access, program ? physical : 0 };
 			const u32 local = physical & 0x1ff;
 			if (dma && local >= 0x1b0 && local <= 0x1f1)
 			{
@@ -162,12 +161,12 @@ u32 hd641016_device::transfer(u32 address, unsigned size, bool write, u32 value,
 				m_io.write_byte(local, value >> shift);
 			else
 				result = (result << (8 * bytes)) | (bytes == 2 ? m_io.read_word(local) : m_io.read_byte(local));
+			if (!privileged)
+				throw bus_fault{ 0x0c, access, program ? physical : 0 };
 		}
 		else
 		{
 			m_icount -= m_awcr[select] & 7;
-			if (!privileged && (m_awcr[select] & AWCR_ALV))
-				throw bus_fault{ 0x0c, access, program ? physical : 0 };
 			auto &space = program ? m_program : m_data;
 			if (write && bytes == 2)
 				space.write_word(physical, value >> shift);
@@ -175,6 +174,8 @@ u32 hd641016_device::transfer(u32 address, unsigned size, bool write, u32 value,
 				space.write_byte(physical, value >> shift);
 			else
 				result = (result << (8 * bytes)) | (bytes == 2 ? space.read_word(physical) : space.read_byte(physical));
+			if (!privileged && (m_awcr[select] & AWCR_ALV))
+				throw bus_fault{ 0x0c, access, program ? physical : 0 };
 		}
 
 		address += bytes;

@@ -44,6 +44,67 @@ void hd641016_device::execute_multiple(const h16::decoded_instruction &insn)
 		reg(ea.base) = address;
 }
 
+void hd641016_device::start_string(const h16::decoded_instruction &insn)
+{
+	// Table C-11 gives a fixed setup cost plus a cost per completed element.
+	m_icount -= BIT(insn.selector, 7) ? 17 : 12;
+	if (!u16(reg(insn.selector & 15)))
+		return;
+
+	m_string_selector = insn.selector;
+	m_string_registers = BIT(insn.selector, 7) ? insn.list : insn.list << 8;
+	m_string_size = insn.desc.size;
+	// An interrupt stacks the opcode PC and can discard the decoded state.
+	branch(insn.start);
+	string_element();
+}
+
+void hd641016_device::string_element()
+{
+	const bool compare = BIT(m_string_selector, 7);
+	const bool backward = BIT(m_string_selector, 6);
+	// For SSTR and SSCH the source is a register. Errata #24 assigns SSCH/B TYP=100.
+	const bool memory_source = (m_string_selector & 0x30) != 0;
+	const unsigned size = m_string_size;
+	u32 &count = reg(m_string_selector & 15);
+	u32 &src = reg(m_string_registers >> 12);
+	u32 &dst = reg(BIT(m_string_registers, 8, 4));
+	const u32 src_address = src - (backward ? size : 0);
+	const u32 dst_address = dst - (backward ? size : 0);
+	const u32 value = memory_source ? read_data(src_address, size) : src;
+	bool matched = false;
+
+	if (compare)
+	{
+		const u32 destination = read_data(dst_address, size);
+		const u16 old_sr = m_sr;
+		arithmetic(destination, value, size, true, false, true, true);
+		matched = condition(m_string_registers & 15);
+		m_sr = old_sr;
+	}
+	else
+		write_data(dst_address, size, value);
+
+	// The bus already charged the real operand accesses. Subtract the nominal
+	// three clocks per operand included in the Appendix C figures.
+	m_icount -= compare ? 6 : (memory_source ? 2 : 1);
+	if (memory_source)
+		src += backward ? -size : size;
+	dst += backward ? -size : size;
+	const u16 remaining = u16(count) - 1;
+	count = (count & 0xffff0000) | remaining;
+	if (remaining && !matched)
+		return;
+
+	if (compare)
+	{
+		write_operand({ h16::ea_mode::reg, 2, BIT(m_string_registers, 4, 4) }, remaining);
+		m_sr = (m_sr & ~FLAG_Z) | (matched ? 0 : FLAG_Z);
+	}
+	m_string_size = 0;
+	branch(m_pc + (compare ? 4 : 3));
+}
+
 void hd641016_device::execute_bank(const h16::decoded_instruction &insn)
 {
 	if (!supervisor())
@@ -60,7 +121,7 @@ void hd641016_device::execute_bank(const h16::decoded_instruction &insn)
 		m_gbnr = next & global_bank_mask();
 	}
 	else
-		m_gbnr = pull(1) & 0x0f;
+		m_gbnr = pull(1);
 
 	for (unsigned i = 0; i < 16; ++i)
 		if (BIT(insn.list, i))

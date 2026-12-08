@@ -56,6 +56,7 @@ void hd641016_device::take_exception(u8 vector, u32 stacked_pc, const bus_fault 
 		vector = acknowledge_interrupt(irq);
 	}
 
+	debugger_exception_hook(vector);
 	m_exception_taken = true;
 	m_sleeping = false;
 	m_icount -= 8;
@@ -192,8 +193,8 @@ void hd641016_device::execute_flow(const h16::decoded_instruction &insn)
 	case op::rtr:
 	{
 		const u16 ccr = pull(2);
-		branch(pull(4));
 		m_sr = (m_sr & ~0x1f) | (ccr & 0x1f);
+		branch(pull(4));
 		break;
 	}
 	case op::rte:
@@ -203,16 +204,16 @@ void hd641016_device::execute_flow(const h16::decoded_instruction &insn)
 			take_exception(0x08, insn.start);
 		else if (action == op::rte)
 		{
-			const u16 status = read_data(m_ssp, 2);
-			const u32 target = read_data(m_ssp + 2, 4);
-			m_ssp += 6;
-			m_sr = status & SR_MASK;
-			branch(target);
+			m_sr = pull(2) & SR_MASK;
+			const u32 address = m_ssp;
+			m_ssp += 4;
+			branch(read_data(address, 4));
 		}
 		else if (action == op::reset)
 		{
 			m_reset_out(1);
 			m_reset_timer->adjust(cycles_to_attotime(256));
+			m_icount -= 265; // Table C-14, excluding demand fetch.
 		}
 		else
 			m_sleeping = true;
@@ -268,11 +269,6 @@ void hd641016_device::execute_control(const h16::decoded_instruction &insn)
 {
 	using op = h16::operation;
 	const auto cr = h16::control_register(insn.selector);
-	if (cr.supervisor && !supervisor())
-	{
-		take_exception(0x08, insn.start);
-		return;
-	}
 
 	m_irq_inhibit = true;
 	const op action = insn.desc.op;

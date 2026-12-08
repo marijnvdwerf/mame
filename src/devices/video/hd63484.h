@@ -39,6 +39,8 @@ public:
 
 	// External word-wide data DMA interface
 	auto drq_cb() { return m_drq_cb.bind(); }
+	auto irq_cb() { return m_irq_cb.bind(); }
+	auto cud2_cb() { return m_cud2_cb.bind(); }
 	void dma_w(u16 data);
 
 	uint32_t update_screen(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
@@ -91,6 +93,9 @@ private:
 	void process_fifo();
 	bool dma_write_ready() const;
 	void update_drq(bool force = false);
+	void update_irq(bool force = false);
+	void update_cud2();
+	TIMER_CALLBACK_MEMBER(cud2_tick);
 	void exec_abort_sequence();
 	uint16_t video_registers_r(int offset);
 	void video_registers_w(int offset);
@@ -101,7 +106,11 @@ private:
 
 	display_delegate  m_display_cb;
 	devcb_write_line m_drq_cb;
+	devcb_write_line m_irq_cb;
+	devcb_write_line m_cud2_cb;
+	emu_timer *m_cud2_timer = nullptr;
 	bool m_drq = false;
+	bool m_irq = false;
 	bool m_auto_configure_screen;
 	int m_external_skew;
 
