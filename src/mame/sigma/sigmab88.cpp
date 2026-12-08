@@ -40,9 +40,6 @@
 
     Cool 104: enabling the Bill Validator DIP (SW2:10) selects the
     unimplemented serial bill-validator path.
-    Free Deal: selecting the CC16 coin acceptor (SW1:1) leaves Coin 1
-    driving the mechanical sensors, so the alternate acceptor cannot be
-    exercised with the normal coin input.
     Progressive/network peripherals are incomplete on both sets.
 */
 
@@ -104,6 +101,7 @@ public:
 	void init_freedeal();
 	int sda_r();
 	ioport_value coin_sensors_r();
+	int cc16_coin_r();
 	DECLARE_INPUT_CHANGED_MEMBER(coin_inserted);
 
 private:
@@ -316,6 +314,13 @@ ioport_value sigmab88_state::coin_sensors_r()
 	return sensors[m_coin_phase];
 }
 
+int sigmab88_state::cc16_coin_r()
+{
+	// In CC16 mode Coin.Drv pairs a rising edge with the completed optical
+	// sequence. Pulse for one sensor step while both beams are interrupted.
+	return m_coin_phase == 2 && !BIT(m_dsw[0]->read(), 0);
+}
+
 void sigmab88_state::h16_map(address_map &map)
 {
 	map(0x000000, 0x07ffff).rom().region("maincpu", 0);
@@ -381,7 +386,7 @@ static INPUT_PORTS_START(sigmab88)
 	PORT_BIT(0x0040, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("Hopper Limiter")
 	PORT_BIT(0x0100, IP_ACTIVE_HIGH, IPT_CUSTOM) PORT_READ_LINE_DEVICE_MEMBER("hopper", FUNC(hopper_device::line_r))
 	PORT_BIT(0x0e00, IP_ACTIVE_LOW, IPT_CUSTOM) PORT_CUSTOM_MEMBER(FUNC(sigmab88_state::coin_sensors_r))
-	PORT_BIT(0x2000, IP_ACTIVE_HIGH, IPT_OTHER) PORT_NAME("CC16 Coin Sensor")
+	PORT_BIT(0x2000, IP_ACTIVE_HIGH, IPT_CUSTOM) PORT_READ_LINE_MEMBER(FUNC(sigmab88_state::cc16_coin_r))
 	PORT_BIT(0xd080, IP_ACTIVE_LOW, IPT_UNKNOWN)
 
 	PORT_START("COIN")
@@ -415,7 +420,9 @@ static INPUT_PORTS_START(sigmab88)
 	PORT_BIT(0xffbf, IP_ACTIVE_LOW, IPT_UNKNOWN)
 
 	PORT_START("DSW0")
-	PORT_DIPUNKNOWN_DIPLOC(0x0001, 0x0001, "SW1:1")
+	PORT_DIPNAME(0x0001, 0x0001, "Coin Acceptor") PORT_DIPLOCATION("SW1:1")
+	PORT_DIPSETTING(0x0001, "Mechanical")
+	PORT_DIPSETTING(0x0000, "CC16")
 	PORT_DIPNAME(0x0006, 0x0006, "Play Coin and Credit Range") PORT_DIPLOCATION("SW1:2,3")
 	PORT_DIPSETTING(0x0006, "1 to 10")
 	PORT_DIPSETTING(0x0002, "2 to 20")
@@ -471,9 +478,6 @@ static INPUT_PORTS_START(freedeal)
 	PORT_BIT(0x8000, IP_ACTIVE_LOW, IPT_POKER_HOLD5)
 
 	PORT_MODIFY("DSW0")
-	PORT_DIPNAME(0x0001, 0x0001, "Coin Acceptor") PORT_DIPLOCATION("SW1:1")
-	PORT_DIPSETTING(0x0001, "Mechanical")
-	PORT_DIPSETTING(0x0000, "CC16")
 	PORT_DIPUNKNOWN_DIPLOC(0x0002, 0x0002, "SW1:2")
 	PORT_DIPUNKNOWN_DIPLOC(0x0004, 0x0004, "SW1:3")
 	PORT_DIPNAME(0x4000, 0x4000, "Arrange Cards") PORT_DIPLOCATION("SW2:5")
