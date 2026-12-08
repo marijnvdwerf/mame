@@ -37,6 +37,10 @@ public:
 	void write8(offs_t offset, uint8_t data);
 	uint8_t read8(offs_t offset);
 
+	// External word-wide data DMA interface
+	auto drq_cb() { return m_drq_cb.bind(); }
+	void dma_w(u16 data);
+
 	uint32_t update_screen(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 	virtual const tiny_rom_entry *device_rom_region() const override ATTR_COLD;
 	virtual space_config_vector memory_space_config() const override;
@@ -45,6 +49,7 @@ protected:
 	// device-level overrides
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
+	virtual void device_post_load() override;
 
 	inline uint16_t readword(offs_t address);
 	inline void writeword(offs_t address, uint16_t data);
@@ -84,6 +89,8 @@ private:
 	void command_earc_exec();
 
 	void process_fifo();
+	bool dma_write_ready() const;
+	void update_drq(bool force = false);
 	void exec_abort_sequence();
 	uint16_t video_registers_r(int offset);
 	void video_registers_w(int offset);
@@ -93,6 +100,8 @@ private:
 	void register_save_state();
 
 	display_delegate  m_display_cb;
+	devcb_write_line m_drq_cb;
+	bool m_drq = false;
 	bool m_auto_configure_screen;
 	int m_external_skew;
 

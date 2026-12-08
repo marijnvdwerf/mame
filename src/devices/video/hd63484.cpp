@@ -31,6 +31,7 @@ hd63484_device::hd63484_device(const machine_config &mconfig, const char *tag, d
 	device_memory_interface(mconfig, *this),
 	device_video_interface(mconfig, *this),
 	m_display_cb(*this),
+	m_drq_cb(*this),
 	m_auto_configure_screen(true),
 	m_external_skew(0),
 	m_ar(0),
@@ -71,6 +72,10 @@ enum
 #define HD63484_SR_RFR 0x04 // Read FIFO Ready
 #define HD63484_SR_WFR 0x02 // Write FIFO Ready
 #define HD63484_SR_WFE 0x01 // Write FIFO Empty
+
+#define HD63484_CCR_ABT 0x8000 // Abort
+#define HD63484_CCR_PSE 0x4000 // Pause
+#define HD63484_CCR_DDM 0x2000 // Data DMA Mode
 
 
 static const char *const acrtc_regnames[0x100/2] =
@@ -1579,7 +1584,7 @@ void hd63484_device::process_fifo()
 			}
 			else if (m_param_ptr == 3)
 			{
-				// data words follow the parameters, written by CPU
+				// Data words follow the parameters in the write FIFO.
 				m_param_ptr = 2;
 				if (command_dma_write_exec(m_pr[2], false))
 					command_end_seq();
@@ -1843,6 +1848,39 @@ void hd63484_device::process_fifo()
 			logerror("%04x\n",m_cr);
 			fatalerror("stop!\n");
 	}
+
+	update_drq();
+}
+
+bool hd63484_device::dma_write_ready() const
+{
+	// The FIFO drains synchronously. An occupied FIFO can contain a partial
+	// CPU write in 8-bit mode, which must finish before a DMA word is queued.
+	return (m_ccr & (HD63484_CCR_ABT | HD63484_CCR_PSE | HD63484_CCR_DDM)) == HD63484_CCR_DDM
+		&& !(m_sr & HD63484_SR_CED)
+		&& m_param_ptr == 2
+		&& m_fifo_ptr == -1
+		&& ((m_cr & 0xfc00) == HD63484_COMMAND_DWT || (m_cr & 0xfc00) == HD63484_COMMAND_DMOD);
+}
+
+void hd63484_device::update_drq(bool force)
+{
+	bool const drq = dma_write_ready();
+	if (force || m_drq != drq)
+	{
+		m_drq = drq;
+		m_drq_cb(drq ? ASSERT_LINE : CLEAR_LINE);
+	}
+}
+
+void hd63484_device::dma_w(u16 data)
+{
+	if (!dma_write_ready())
+		return;
+
+	queue_w(data >> 8);
+	queue_w(data & 0xff);
+	process_fifo();
 }
 
 void hd63484_device::exec_abort_sequence()
@@ -1891,17 +1929,11 @@ void hd63484_device::video_registers_w(int offset)
 
 		case 0x02: // Command Entry
 
-			if(vreg_data & 0x8000) // abort sequence (ABT)
+			if (vreg_data & HD63484_CCR_ABT)
 				exec_abort_sequence();
 
-			/*
-			x--- ---- ---- ---- ABorT
-			-x-- ---- ---- ---- PauSE
-			...
-			---- -xxx ---- ---- Graphic Bit Mode (bpp)
-			---- ---- xxxx xxxx irq mask, directly correlated to sr
-			*/
 			m_ccr = vreg_data;
+			update_drq();
 			break;
 
 		case 0x04:
@@ -2074,6 +2106,8 @@ void hd63484_device::write8(offs_t offset, uint8_t data)
 			queue_w(data);
 			if (m_ar & 1)
 				process_fifo();
+			else
+				update_drq();
 
 			m_ar ^= 1;
 		}
@@ -2133,6 +2167,13 @@ void hd63484_device::device_reset()
 	memset(m_sar, 0, sizeof(m_sar));
 	memset(m_sda, 0, sizeof(m_sda));
 	memset(m_pram, 0, sizeof(m_pram));
+
+	update_drq(true);
+}
+
+void hd63484_device::device_post_load()
+{
+	update_drq(true);
 }
 
 //-------------------------------------------------
