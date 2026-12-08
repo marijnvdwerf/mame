@@ -18,8 +18,43 @@ hd641016_device::hd641016_device(const machine_config &mconfig, const char *tag,
 	, m_data_config("data", ENDIANNESS_BIG, 16, 24, 0)
 	, m_io_config("io", ENDIANNESS_BIG, 16, 9, 0, address_map_constructor(FUNC(hd641016_device::io_map), this))
 	, m_ram_config("internal_ram", ENDIANNESS_BIG, 32, 10, 0, address_map_constructor(FUNC(hd641016_device::ram_map), this))
+	, m_intc(*this, "intc")
+	, m_timers(*this, "timer%u", 1U)
+	, m_dmac(*this, "dmac")
 	, m_reset_out(*this)
+	, m_iack(*this, 0xffff)
 {
+}
+
+void hd641016_device::device_add_mconfig(machine_config &config)
+{
+	H16_INTC(config, m_intc, 0);
+	H16_TIMER(config, m_timers[0], DERIVED_CLOCK(1, 2));
+	H16_TIMER(config, m_timers[1], DERIVED_CLOCK(1, 2));
+	m_timers[0]->irq_cb().set([this](u8 code) { m_intc->set_request(h16_intc_device::TMR1, code ? 0x41 + code : 0); });
+	m_timers[1]->irq_cb().set([this](u8 code) { m_intc->set_request(h16_intc_device::TMR2, code ? 0x44 + code : 0); });
+	H16_DMAC(config, m_dmac, 0);
+	m_dmac->irq_cb<0>().set([this](u8 code) { m_intc->set_request(h16_intc_device::DMAC0, code ? 0x4a + code : 0); });
+	m_dmac->irq_cb<1>().set([this](u8 code) { m_intc->set_request(h16_intc_device::DMAC1, code ? 0x4c + code : 0); });
+	m_dmac->irq_cb<2>().set([this](u8 code) { m_intc->set_request(h16_intc_device::DMAC2, code ? 0x4e + code : 0); });
+	m_dmac->irq_cb<3>().set([this](u8 code) { m_intc->set_request(h16_intc_device::DMAC3, code ? 0x50 + code : 0); });
+}
+
+void hd641016_device::execute_set_input(int line, int state)
+{
+	switch (line)
+	{
+	case IRQ0_LINE: m_intc->set_pin(h16_intc_device::IRQ0, state != CLEAR_LINE); break;
+	case IRQ1_LINE: m_intc->set_pin(h16_intc_device::IRQ1, state != CLEAR_LINE); break;
+	case INPUT_LINE_NMI: m_intc->set_pin(h16_intc_device::NMI, state != CLEAR_LINE); break;
+	}
+}
+
+bool hd641016_device::execute_input_edge_triggered(int line) const noexcept
+{
+	return line == INPUT_LINE_NMI ||
+			((line == IRQ0_LINE || line == IRQ1_LINE) && started() &&
+				m_intc->edge_triggered(line == IRQ0_LINE ? h16_intc_device::IRQ0 : h16_intc_device::IRQ1));
 }
 
 device_memory_interface::space_config_vector hd641016_device::memory_space_config() const
@@ -163,11 +198,16 @@ void hd641016_device::execute_run()
 			break;
 		}
 
-		const auto [level, vector] = m_irq_inhibit ? interrupt_request{} : pending_interrupt();
-		m_irq_inhibit = false;
-		if (level == 7 || level > ((m_sr >> 8) & 7))
+		const auto irq = m_irq_inhibit ? h16_intc_device::request{} : m_intc->highest_pending(BIT(m_sr, 8, 3));
+		if (irq.level != 7 && m_dmac->transfer_ready())
 		{
-			take_exception(vector, m_pc, nullptr, level);
+			dma_transfer();
+			continue;
+		}
+		m_irq_inhibit = false;
+		if (irq.level)
+		{
+			take_exception(irq.vector, m_pc, nullptr, irq);
 			continue;
 		}
 		if (m_sleeping)
@@ -196,6 +236,21 @@ void hd641016_device::execute_run()
 		{
 			handle_bus_fault(fault);
 		}
+	}
+}
+
+void hd641016_device::dma_transfer()
+{
+	const auto [address, program, privileged] = m_dmac->transfer_source();
+	try
+	{
+		m_dmac->transfer_word(transfer(address, 2, false, 0,
+				program ? bus_space::program : bus_space::data, privileged, true));
+	}
+	catch (const bus_fault &fault)
+	{
+		m_dmac->transfer_error();
+		take_exception(fault.vector == 0x0c ? 0x13 : 0x12, m_pc);
 	}
 }
 

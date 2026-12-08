@@ -59,21 +59,33 @@
 #pragma once
 
 #include "h16decode.h"
+#include "h16dmac.h"
+#include "h16intc.h"
+#include "h16timer.h"
 
 class hd641016_device : public cpu_device
 {
 public:
 	hd641016_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock);
 
+	enum { IRQ0_LINE, IRQ1_LINE };
 	auto reset_out_cb() { return m_reset_out.bind(); }
+	// Offset is (pin code * 2) + (cycle - 1). A result above 0xff signals a bus error.
+	auto iack_cb() { return m_iack.bind(); }
+	void dreq_w(unsigned channel, int state) { m_dmac->dreq_w(channel, state); }
+	template <unsigned Channel> auto dma_write_cb() { return m_dmac.lookup()->dma_write_cb<Channel>(); }
 
 protected:
+	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
 	virtual u64 execute_clocks_to_cycles(u64 clocks) const noexcept override { return (clocks + 1) / 2; }
 	virtual u64 execute_cycles_to_clocks(u64 cycles) const noexcept override { return cycles * 2; }
 	virtual void execute_run() override;
+	virtual void execute_set_input(int line, int state) override;
+	virtual u32 execute_default_irq_vector(int line) const noexcept override { return 0x100; }
+	virtual bool execute_input_edge_triggered(int line) const noexcept override;
 
 	virtual std::unique_ptr<util::disasm_interface> create_disassembler() override;
 
@@ -121,11 +133,6 @@ private:
 		u32 value; // Register number, literal, or latched memory address
 	};
 
-	struct interrupt_request
-	{
-		u8 level, vector;
-	};
-
 	struct instruction_reader
 	{
 		hd641016_device &cpu;
@@ -147,16 +154,21 @@ private:
 	bool ram_contains(u32 address) const;
 	bool ram_bank_visible(u32 address) const;
 	bus_target bus_decode(u32 address, bus_space kind) const;
-	u32 transfer(u32 address, unsigned size, bool write, u32 value, bus_space kind);
+	u32 transfer(u32 address, unsigned size, bool write, u32 value, bus_space kind, bool privileged, bool dma = false);
+	u32 transfer(u32 address, unsigned size, bool write, u32 value, bus_space kind)
+	{
+		return transfer(address, size, write, value, kind, supervisor());
+	}
 	u32 read_data(u32 address, unsigned size) { return transfer(address, size, false, 0, bus_space::data); }
 	void write_data(u32 address, unsigned size, u32 value) { transfer(address, size, true, value, bus_space::data); }
 
 	void branch(u32 target) { m_pc = target & h16::address_mask; }
 	void push(unsigned size, u32 value);
 	u32 pull(unsigned size);
-	void take_exception(u8 vector, u32 stacked_pc, const bus_fault *fault = nullptr, u8 level = 0);
+	void take_exception(u8 vector, u32 stacked_pc, const bus_fault *fault = nullptr, h16_intc_device::request irq = {});
 	void handle_bus_fault(const bus_fault &fault);
-	interrupt_request pending_interrupt() const;
+	u8 acknowledge_interrupt(h16_intc_device::request irq);
+	void dma_transfer();
 	TIMER_CALLBACK_MEMBER(release_reset);
 	[[noreturn]] void stop_unimplemented(const char *feature) const;
 
@@ -189,7 +201,11 @@ private:
 	memory_access<9, 1, 0, ENDIANNESS_BIG>::specific m_io;
 	memory_access<10, 2, 0, ENDIANNESS_BIG>::specific m_ram;
 	u32 *m_ram_words = nullptr;
+	required_device<h16_intc_device> m_intc;
+	required_device_array<h16_timer_device, 2> m_timers;
+	required_device<h16_dmac_device> m_dmac;
 	devcb_write_line m_reset_out;
+	devcb_read16 m_iack;
 	emu_timer *m_reset_timer = nullptr;
 
 	u32 m_pc = 0, m_ppc = 0;

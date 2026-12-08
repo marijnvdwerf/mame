@@ -46,12 +46,15 @@ u32 hd641016_device::pull(unsigned size)
 	return read_data(address, size);
 }
 
-void hd641016_device::take_exception(u8 vector, u32 stacked_pc, const bus_fault *fault, u8 level)
+void hd641016_device::take_exception(u8 vector, u32 stacked_pc, const bus_fault *fault, h16_intc_device::request irq)
 {
 	const u16 old_sr = m_sr;
 	m_sr = (m_sr & ~SR_T) | SR_S;
-	if (level)
-		m_sr = (m_sr & ~0x0700) | (level << 8) | SR_IF;
+	if (irq.level)
+	{
+		m_sr = (m_sr & ~0x0700) | (irq.level << 8) | SR_IF;
+		vector = acknowledge_interrupt(irq);
+	}
 
 	m_exception_taken = true;
 	m_sleeping = false;
@@ -89,10 +92,35 @@ void hd641016_device::handle_bus_fault(const bus_fault &fault)
 	take_exception(fault.vector, m_pc, &fault);
 }
 
-hd641016_device::interrupt_request hd641016_device::pending_interrupt() const
+u8 hd641016_device::acknowledge_interrupt(h16_intc_device::request irq)
 {
-	// The interrupt controller supplies a level and vector at this boundary.
-	return {};
+	if (irq.id == h16_intc_device::NMI)
+		m_dmac->stop();
+	const unsigned cycles = m_intc->acknowledge(irq);
+	if (irq.id < h16_intc_device::IRQ0)
+		return irq.vector;
+
+	const int line = irq.id == h16_intc_device::NMI ? INPUT_LINE_NMI : irq.id - h16_intc_device::IRQ0;
+	const int default_vector = standard_irq_callback(line, m_pc);
+	if (!cycles)
+		return irq.vector;
+
+	const unsigned pin = irq.id == h16_intc_device::NMI ? 7 : 6 - line;
+	if (m_iack.isunset())
+	{
+		m_icount -= cycles * (7 + BIT(m_mcr, 12, 2));
+		return unsigned(default_vector) <= 0xff ? default_vector : 0x18;
+	}
+
+	u16 vector = 0;
+	for (unsigned cycle = 0; cycle < cycles; ++cycle)
+	{
+		m_icount -= 7 + BIT(m_mcr, 12, 2);
+		vector = m_iack(pin * 2 + cycle);
+		if (vector > 0xff)
+			return 0x18;
+	}
+	return vector;
 }
 
 TIMER_CALLBACK_MEMBER(hd641016_device::release_reset)
