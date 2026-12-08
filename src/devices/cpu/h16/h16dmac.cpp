@@ -11,6 +11,7 @@ namespace {
 
 constexpr u16 MRC = 0x8000, MS1 = 0x4000, MS0 = 0x2000;
 constexpr u16 DC = 0x1c00, DPS = 0x0200, RQS = 0x0080, BM = 0x0040, DIR = 0x0020;
+constexpr u16 DC_ASCI = 0x1400;
 constexpr u16 BIE = 0x0008, BTF = 0x0004, TIE = 0x0002, TF = 0x0001;
 constexpr u16 DBER = 0x0800;
 constexpr u16 DME = 0x0001;
@@ -135,8 +136,17 @@ void h16_dmac_device::opcr_w(offs_t offset, u16 data, u16 mem_mask)
 			m_opcr |= DME;
 		// CHCRA cannot be changed while DE is set.
 		if (!was_enabled && (m_opcr & de) && !supported_mode(channel) && !machine().side_effects_disabled())
-			LOGMASKED(LOG_UNSUPPORTED, "%s: unsupported DMA channel %u mode (CHCRA=%04X, CHCRB=%04X, OPCR=%04X)\n",
-					machine().describe_context(), channel, m_registers[channel][CHCRA], m_registers[channel][CHCRB], m_opcr);
+		{
+			if ((m_registers[channel][CHCRA] & DC) == DC_ASCI)
+			{
+				if (!m_logged_asci)
+					LOGMASKED(LOG_UNSUPPORTED, "%s: internal ASCI DMA requests are unimplemented\n", tag());
+				m_logged_asci = true;
+			}
+			else
+				LOGMASKED(LOG_UNSUPPORTED, "%s: unsupported DMA channel %u mode (CHCRA=%04X, CHCRB=%04X, OPCR=%04X)\n",
+						machine().describe_context(), channel, m_registers[channel][CHCRA], m_registers[channel][CHCRB], m_opcr);
+		}
 	}
 }
 

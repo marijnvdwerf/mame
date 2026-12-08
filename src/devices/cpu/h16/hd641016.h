@@ -68,6 +68,7 @@
 #pragma once
 
 #include "h16common.h"
+#include "h16asci.h"
 #include "h16dmac.h"
 #include "h16intc.h"
 #include "h16timer.h"
@@ -93,6 +94,13 @@ public:
 	// memory-to-device words, with level-sensitive DREQ (ASSERT_LINE = requested).
 	void dreq_w(unsigned channel, int state) { m_dmac->dreq_w(channel, state); }
 	template <unsigned Channel> auto dma_write_cb() { return m_dmac.lookup()->dma_write_cb<Channel>(); }
+	template <unsigned Channel> auto asci_txd_cb() { return m_asci[Channel].lookup()->txd_cb(); }
+	template <unsigned Channel> auto asci_rts_cb() { return m_asci[Channel].lookup()->rts_cb(); }
+	template <unsigned Channel> void asci_rxd_w(int state) { m_asci[Channel]->write_rxd(state); }
+	template <unsigned Channel> void asci_cts_w(int state) { m_asci[Channel]->write_cts(state); }
+	template <unsigned Channel> void asci_dcd_w(int state) { m_asci[Channel]->write_dcd(state); }
+	template <unsigned Channel> void asci_rxc_w(int state) { m_asci[Channel]->write_rxc(state); }
+	template <unsigned Channel> void asci_txc_w(int state) { m_asci[Channel]->write_txc(state); }
 
 protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
@@ -169,7 +177,6 @@ private:
 	void io_map(address_map &map) ATTR_COLD;
 	u16 cs_r(offs_t offset);
 	void cs_w(offs_t offset, u16 data, u16 mem_mask);
-	void log_peripheral_access(unsigned offset, bool write);
 	bool ram_contains(u32 address) const;
 	bool ram_bank_visible(u32 address) const;
 	bus_target bus_decode(u32 address, bus_space kind) const;
@@ -223,6 +230,7 @@ private:
 	memory_access<10, 2, 0, ENDIANNESS_BIG>::specific m_ram;
 	required_shared_ptr<u32> m_ram_words;
 	required_device<h16_intc_device> m_intc;
+	required_device_array<h16_asci_device, 2> m_asci;
 	required_device_array<h16_timer_device, 2> m_timers;
 	required_device<h16_dmac_device> m_dmac;
 	devcb_write_line m_reset_out;

@@ -51,6 +51,7 @@ private:
 	u16 m_flags_read[4]{};
 	u16 m_opcr = 0;
 	u8 m_dreq = 0;
+	bool m_logged_asci = false;
 };
 
 DECLARE_DEVICE_TYPE(H16_DMAC, h16_dmac_device)

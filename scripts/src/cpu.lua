@@ -718,6 +718,8 @@ if CPUS["H16"] then
 		MAME_DIR .. "src/devices/cpu/h16/hd641016.h",
 		MAME_DIR .. "src/devices/cpu/h16/h16decode.h",
 		MAME_DIR .. "src/devices/cpu/h16/h16common.h",
+		MAME_DIR .. "src/devices/cpu/h16/h16asci.cpp",
+		MAME_DIR .. "src/devices/cpu/h16/h16asci.h",
 		MAME_DIR .. "src/devices/cpu/h16/h16bus.cpp",
 		MAME_DIR .. "src/devices/cpu/h16/h16dmac.cpp",
 		MAME_DIR .. "src/devices/cpu/h16/h16dmac.h",

@@ -21,6 +21,7 @@ hd641016_device::hd641016_device(const machine_config &mconfig, const char *tag,
 	, m_ram_config("internal_ram", ENDIANNESS_BIG, 32, 10, 0, address_map_constructor(FUNC(hd641016_device::ram_map), this))
 	, m_ram_words(*this, "ram")
 	, m_intc(*this, "intc")
+	, m_asci(*this, "asci%u", 0U)
 	, m_timers(*this, "timer%u", 1U)
 	, m_dmac(*this, "dmac")
 	, m_reset_out(*this)
@@ -31,6 +32,10 @@ hd641016_device::hd641016_device(const machine_config &mconfig, const char *tag,
 void hd641016_device::device_add_mconfig(machine_config &config)
 {
 	H16_INTC(config, m_intc, 0);
+	H16_ASCI(config, m_asci[0], DERIVED_CLOCK(1, 2));
+	H16_ASCI(config, m_asci[1], DERIVED_CLOCK(1, 2));
+	m_asci[0]->irq_cb().set([this](u8 code) { m_intc->set_request(h16_intc_device::ASCI0, code ? 0x52 + code : 0); });
+	m_asci[1]->irq_cb().set([this](u8 code) { m_intc->set_request(h16_intc_device::ASCI1, code ? 0x56 + code : 0); });
 	H16_TIMER(config, m_timers[0], DERIVED_CLOCK(1, 2));
 	H16_TIMER(config, m_timers[1], DERIVED_CLOCK(1, 2));
 	m_timers[0]->irq_cb().set([this](u8 code) { m_intc->set_request(h16_intc_device::TMR1, code ? 0x41 + code : 0); });

@@ -3,8 +3,7 @@
 #include "emu.h"
 #include "hd641016.h"
 
-#define LOG_ASCI (1U << 1)
-#define LOG_REFRESH (1U << 2)
+#define LOG_REFRESH (1U << 1)
 
 #include "logmacro.h"
 
@@ -30,9 +29,8 @@ void hd641016_device::io_map(address_map &map)
 	map(0x140, 0x147).m(m_intc, FUNC(h16_intc_device::map));
 	map(0x14e, 0x14f).lrw16(NAME([this]() { return m_pcr0; }),
 			NAME([this](offs_t, u16 data, u16 mem_mask) { COMBINE_DATA(&m_pcr0); m_pcr0 &= PCR0_MASK; }));
-	map(0x158, 0x187).lrw16(
-			NAME([this](offs_t offset) { log_peripheral_access(0x158 + offset * 2, false); return u16(0); }),
-			NAME([this](offs_t offset, u16 data) { log_peripheral_access(0x158 + offset * 2, true); }));
+	map(0x158, 0x16f).m(m_asci[0], FUNC(h16_asci_device::map));
+	map(0x170, 0x187).m(m_asci[1], FUNC(h16_asci_device::map));
 	map(0x18e, 0x197).m(m_timers[0], FUNC(h16_timer_device::map));
 	map(0x198, 0x1a1).m(m_timers[1], FUNC(h16_timer_device::map));
 	map(0x1b0, 0x1f1).m(m_dmac, FUNC(h16_dmac_device::map));
@@ -68,13 +66,6 @@ void hd641016_device::cs_w(offs_t offset, u16 data, u16 mem_mask)
 		case 1: m_arr[select] = data; break;
 		case 2: m_awcr[select] = data & 0xc7; break;
 		}
-}
-
-void hd641016_device::log_peripheral_access(unsigned offset, bool write)
-{
-	if (!machine().side_effects_disabled())
-		LOGMASKED(LOG_ASCI, "%s: %06X %s of unimplemented ASCI at %06X\n", tag(), m_ppc, write ? "write" : "read",
-				m_ibr | 0xfe00 | offset);
 }
 
 bool hd641016_device::ram_contains(u32 address) const
@@ -154,7 +145,9 @@ u32 hd641016_device::transfer(u32 address, unsigned size, bool write, u32 value,
 				remaining -= bytes;
 				continue;
 			}
-			if (write && bytes == 2)
+			if (size != 1 && local >= 0x158 && local <= 0x187)
+				result <<= 8 * bytes;
+			else if (write && bytes == 2)
 				m_io.write_word(local, value >> shift);
 			else if (write)
 				m_io.write_byte(local, value >> shift);
