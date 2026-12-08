@@ -3,6 +3,10 @@
 #include "emu.h"
 #include "h16dmac.h"
 
+#define LOG_UNSUPPORTED (1U << 1)
+#define VERBOSE LOG_UNSUPPORTED
+#include "logmacro.h"
+
 namespace {
 
 constexpr u16 MRC = 0x8000, MS1 = 0x4000, MS0 = 0x2000;
@@ -124,10 +128,15 @@ void h16_dmac_device::opcr_w(offs_t offset, u16 data, u16 mem_mask)
 			continue;
 
 		const u16 de = dma_enable(channel);
+		const bool was_enabled = m_opcr & de;
 		const u16 mask = (de | (de >> 1)) & mem_mask;
 		m_opcr = (m_opcr & ~mask) | (data & mask);
 		if ((m_opcr & de) && !(m_registers[channel][CHCRB] & DBER))
 			m_opcr |= DME;
+		// CHCRA cannot be changed while DE is set.
+		if (!was_enabled && (m_opcr & de) && !supported_mode(channel) && !machine().side_effects_disabled())
+			LOGMASKED(LOG_UNSUPPORTED, "%s: unsupported DMA channel %u mode (CHCRA=%04X, CHCRB=%04X, OPCR=%04X)\n",
+					machine().describe_context(), channel, m_registers[channel][CHCRA], m_registers[channel][CHCRB], m_opcr);
 	}
 }
 
@@ -140,41 +149,51 @@ void h16_dmac_device::update_irq(unsigned channel)
 
 void h16_dmac_device::dreq_w(unsigned channel, int state)
 {
+	if (channel >= std::size(m_registers))
+		return;
 	const u8 bit = 1U << channel;
 	m_dreq = (m_dreq & ~bit) | (state != CLEAR_LINE ? bit : 0);
 }
 
-bool h16_dmac_device::transfer_ready() const
+bool h16_dmac_device::supported_mode(unsigned channel) const
 {
-	// Channel 0, normal single-address word writes with level-sensitive DREQ.
-	return (m_opcr & (dma_enable(0) | DME)) == (dma_enable(0) | DME) && BIT(m_dreq, 0)
-			&& !(m_registers[0][CHCRB] & DBER) && !(m_registers[0][CHCRA] & (DC | DPS | RQS | BM | DIR));
+	return channel == 0 && !(m_registers[channel][CHCRA] & (DC | DPS | RQS | BM | DIR));
 }
 
-h16_dmac_device::source h16_dmac_device::transfer_source() const
+std::optional<unsigned> h16_dmac_device::pending_channel() const
 {
-	const auto &regs = m_registers[0];
+	if (m_opcr & DME)
+		for (unsigned channel = 0; channel < std::size(m_registers); ++channel)
+			if ((m_opcr & dma_enable(channel)) && BIT(m_dreq, channel)
+					&& !(m_registers[channel][CHCRB] & DBER) && supported_mode(channel))
+				return channel;
+	return std::nullopt;
+}
+
+h16_dmac_device::source h16_dmac_device::transfer_source(unsigned channel) const
+{
+	const auto &regs = m_registers[channel];
 	return { (u32(regs[MADRH]) << 16) | (regs[MADRL] & 0xfffe), bool(regs[CHCRA] & MS0), bool(regs[CHCRA] & MS1) };
 }
 
-void h16_dmac_device::transfer_word(u16 data)
+void h16_dmac_device::transfer_word(unsigned channel, u16 data)
 {
-	m_write_cb[0](data);
-	auto &regs = m_registers[0];
+	m_write_cb[channel](data);
+	auto &regs = m_registers[channel];
 	const u32 address = ((u32(regs[MADRH]) << 16) | regs[MADRL]) + ((regs[CHCRA] & MRC) ? -2 : 2);
 	regs[MADRH] = (address >> 16) & 0xff;
 	regs[MADRL] = address;
 	if (--regs[ETCR] == 0)
 	{
 		regs[CHCRA] = (regs[CHCRA] & ~BTF) | TF;
-		m_opcr &= ~dma_enable(0);
-		update_irq(0);
+		m_opcr &= ~dma_enable(channel);
+		update_irq(channel);
 	}
 }
 
-void h16_dmac_device::transfer_error()
+void h16_dmac_device::transfer_error(unsigned channel)
 {
-	m_registers[0][CHCRB] |= DBER;
+	m_registers[channel][CHCRB] |= DBER;
 	stop();
 }
 

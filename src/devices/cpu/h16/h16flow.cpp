@@ -2,6 +2,7 @@
 
 #include "emu.h"
 #include "hd641016.h"
+#include "h16decode.h"
 
 bool hd641016_device::condition(unsigned code) const
 {
@@ -289,5 +290,5 @@ void hd641016_device::execute_control(const h16::decoded_instruction &insn)
 	}
 	control_write(cr.code, value);
 	if (cr.code != 0xa0 && cr.code != 0x20 && (action != op::ldc || !cr.mask))
-		flags_nzvc(value, cr.size);
+		flags_nzvc(value, cr.size());
 }

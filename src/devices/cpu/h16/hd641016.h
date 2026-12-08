@@ -51,6 +51,15 @@
         TXC1 -----------------------+ | +---------------------- Vss
                                     _CTS1
 
+    Timing uses byte-at-a-time demand fetches and approximate instruction
+    costs. The hardware word-fetch FIFO and fetch overlap are unimplemented.
+    Programmed chip-select and address-strobe waits are charged, but external
+    WAIT stretching, bus retries and refresh arbitration are unimplemented.
+
+    Ring register banks, the E-clock moves MOVTPE/MOVFPE and the bit-field
+    instructions BFEXT/BFINS/BFSCH/BFMOV are unimplemented. Legal uses stop
+    emulation with a diagnostic.
+
 ****************************************************************************/
 
 #ifndef MAME_CPU_H16_HD641016_H
@@ -58,20 +67,30 @@
 
 #pragma once
 
-#include "h16decode.h"
+#include "h16common.h"
 #include "h16dmac.h"
 #include "h16intc.h"
 #include "h16timer.h"
+
+namespace h16 {
+enum class ea_mode : uint8_t;
+struct ea_spec;
+struct decoded_instruction;
+}
 
 class hd641016_device : public cpu_device
 {
 public:
 	hd641016_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock);
 
+	static constexpr feature_type imperfect_features() { return feature::TIMING; }
+
 	enum { IRQ0_LINE, IRQ1_LINE };
 	auto reset_out_cb() { return m_reset_out.bind(); }
 	// Offset is (pin code * 2) + (cycle - 1). A result above 0xff signals a bus error.
 	auto iack_cb() { return m_iack.bind(); }
+	// DMA transfers currently support only channel 0, normal single-address
+	// memory-to-device words, with level-sensitive DREQ (ASSERT_LINE = requested).
 	void dreq_w(unsigned channel, int state) { m_dmac->dreq_w(channel, state); }
 	template <unsigned Channel> auto dma_write_cb() { return m_dmac.lookup()->dma_write_cb<Channel>(); }
 
@@ -80,6 +99,12 @@ protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
+	// A DMA word from on-chip RAM can take two system clocks. Bound each
+	// instruction, string element or DMA beat independently, including waits.
+	// The upper bound allows for 32 prefixes per EA, a 16-register transfer,
+	// up to 255 shift steps or a RESET pulse, and exception entry.
+	virtual u32 execute_min_cycles() const noexcept override { return 2; }
+	virtual u32 execute_max_cycles() const noexcept override { return 1536; }
 	virtual u64 execute_clocks_to_cycles(u64 clocks) const noexcept override { return (clocks + 1) / 2; }
 	virtual u64 execute_cycles_to_clocks(u64 cycles) const noexcept override { return cycles * 2; }
 	virtual void execute_run() override;
@@ -133,12 +158,6 @@ private:
 		u32 value; // Register number, literal, or latched memory address
 	};
 
-	struct instruction_reader
-	{
-		hd641016_device &cpu;
-		u8 next_u8();
-	};
-
 	bool supervisor() const { return bool(m_sr & SR_S); }
 	u8 global_bank_mask() const { return (2U << (m_bmr & 3)) - 1; }
 	u8 global_bank() const { return m_gbnr & global_bank_mask(); }
@@ -168,9 +187,9 @@ private:
 	void take_exception(u8 vector, u32 stacked_pc, const bus_fault *fault = nullptr, h16_intc_device::request irq = {});
 	void handle_bus_fault(const bus_fault &fault);
 	u8 acknowledge_interrupt(h16_intc_device::request irq);
-	void dma_transfer();
+	void dma_transfer(unsigned channel);
 	TIMER_CALLBACK_MEMBER(release_reset);
-	[[noreturn]] void stop_unimplemented(const char *feature) const;
+	[[noreturn]] void stop_unimplemented(const char *feature);
 
 	operand resolve(const h16::ea_spec &ea);
 	u32 read_operand(const operand &op);
@@ -202,7 +221,7 @@ private:
 	memory_access<24, 1, 0, ENDIANNESS_BIG>::specific m_data;
 	memory_access<9, 1, 0, ENDIANNESS_BIG>::specific m_io;
 	memory_access<10, 2, 0, ENDIANNESS_BIG>::specific m_ram;
-	u32 *m_ram_words = nullptr;
+	required_shared_ptr<u32> m_ram_words;
 	required_device<h16_intc_device> m_intc;
 	required_device_array<h16_timer_device, 2> m_timers;
 	required_device<h16_dmac_device> m_dmac;
@@ -221,10 +240,7 @@ private:
 	bool m_exception_taken = false;
 	bool m_sleeping = false;
 	bool m_halted = false;
-	u8 m_peripheral_logged = 0;
 	int m_icount = 0;
-	std::array<u8, 96> m_instruction_bytes{};
-	unsigned m_instruction_length = 0;
 	u16 m_string_registers = 0;
 	u8 m_string_selector = 0;
 	u8 m_string_size = 0;

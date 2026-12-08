@@ -9,6 +9,7 @@
 #include "emu.h"
 #include "hd641016.h"
 #include "h16dasm.h"
+#include "h16decode.h"
 
 DEFINE_DEVICE_TYPE(HD641016, hd641016_device, "hd641016", "Hitachi HD641016")
 
@@ -18,6 +19,7 @@ hd641016_device::hd641016_device(const machine_config &mconfig, const char *tag,
 	, m_data_config("data", ENDIANNESS_BIG, 16, 24, 0)
 	, m_io_config("io", ENDIANNESS_BIG, 16, 9, 0, address_map_constructor(FUNC(hd641016_device::io_map), this))
 	, m_ram_config("internal_ram", ENDIANNESS_BIG, 32, 10, 0, address_map_constructor(FUNC(hd641016_device::ram_map), this))
+	, m_ram_words(*this, "ram")
 	, m_intc(*this, "intc")
 	, m_timers(*this, "timer%u", 1U)
 	, m_dmac(*this, "dmac")
@@ -78,7 +80,6 @@ void hd641016_device::device_start()
 	space(has_configured_map(AS_DATA) ? AS_DATA : AS_PROGRAM).specific(m_data);
 	space(AS_IO).specific(m_io);
 	space(AS_RAM).specific(m_ram);
-	m_ram_words = static_cast<u32 *>(memshare("ram")->ptr());
 	m_reset_timer = timer_alloc(FUNC(hd641016_device::release_reset), this);
 	set_icountptr(m_icount);
 
@@ -164,22 +165,23 @@ void hd641016_device::device_reset()
 	m_sleeping = false;
 	m_halted = false;
 	m_string_size = 0;
-	m_peripheral_logged = 0;
 	m_reset_timer->adjust(attotime::never);
 	m_reset_out(0);
 }
 
-u8 hd641016_device::instruction_reader::next_u8()
-{
-	const u8 value = cpu.transfer(cpu.m_pc, 1, false, 0, bus_space::program);
-	cpu.branch(cpu.m_pc + 1);
-	if (cpu.m_instruction_length < cpu.m_instruction_bytes.size())
-		cpu.m_instruction_bytes[cpu.m_instruction_length++] = value;
-	return value;
-}
-
 void hd641016_device::execute_run()
 {
+	struct instruction_reader
+	{
+		hd641016_device &cpu;
+		u8 next_u8()
+		{
+			const u8 value = cpu.transfer(cpu.m_pc, 1, false, 0, bus_space::program);
+			cpu.branch(cpu.m_pc + 1);
+			return value;
+		}
+	};
+
 	if (m_reset_pending)
 	{
 		m_reset_pending = false;
@@ -206,9 +208,9 @@ void hd641016_device::execute_run()
 		}
 
 		const auto irq = m_irq_inhibit ? h16_intc_device::request{} : m_intc->highest_pending(BIT(m_sr, 8, 3));
-		if (irq.level != 7 && m_dmac->transfer_ready())
+		if (const auto channel = irq.level != 7 ? m_dmac->pending_channel() : std::nullopt)
 		{
-			dma_transfer();
+			dma_transfer(*channel);
 			continue;
 		}
 		m_irq_inhibit = false;
@@ -236,7 +238,6 @@ void hd641016_device::execute_run()
 				m_ppc = m_pc;
 				debugger_instruction_hook(m_pc);
 				m_ppc = m_pc;
-				m_instruction_length = 0;
 				trace = m_sr & SR_T;
 				instruction_reader reader{ *this };
 				const auto insn = h16::decode(reader, m_pc);
@@ -254,27 +255,36 @@ void hd641016_device::execute_run()
 	}
 }
 
-void hd641016_device::dma_transfer()
+void hd641016_device::dma_transfer(unsigned channel)
 {
-	const auto [address, program, privileged] = m_dmac->transfer_source();
+	const auto [address, program, privileged] = m_dmac->transfer_source(channel);
 	try
 	{
-		m_dmac->transfer_word(transfer(address, 2, false, 0,
+		m_dmac->transfer_word(channel, transfer(address, 2, false, 0,
 				program ? bus_space::program : bus_space::data, privileged, true));
 	}
 	catch (const bus_fault &fault)
 	{
-		m_dmac->transfer_error();
+		m_dmac->transfer_error(channel);
 		m_string_size = 0;
 		take_exception(fault.vector == 0x0c ? 0x13 : 0x12, m_pc);
 	}
 }
 
-void hd641016_device::stop_unimplemented(const char *feature) const
+void hd641016_device::stop_unimplemented(const char *feature)
 {
+	// The instruction has been decoded and the PC is at its end.
+	auto guard = machine().disable_side_effects();
 	std::string bytes;
-	for (unsigned i = 0; i < m_instruction_length; ++i)
-		bytes += string_format(" %02X", m_instruction_bytes[i]);
+	for (u32 pc = m_ppc; pc != m_pc; pc = (pc + 1) & h16::address_mask)
+	{
+		offs_t address = pc;
+		address_space *target;
+		if (memory_translate(AS_PROGRAM, TR_FETCH, address, target))
+			bytes += string_format(" %02X", target->read_byte(address));
+		else
+			bytes += " ??";
+	}
 	fatalerror("H16: %s at %06X (%s)\n", feature, m_ppc, bytes.empty() ? "" : bytes.c_str() + 1);
 }
 

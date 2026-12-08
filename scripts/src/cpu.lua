@@ -717,6 +717,7 @@ if CPUS["H16"] then
 		MAME_DIR .. "src/devices/cpu/h16/hd641016.cpp",
 		MAME_DIR .. "src/devices/cpu/h16/hd641016.h",
 		MAME_DIR .. "src/devices/cpu/h16/h16decode.h",
+		MAME_DIR .. "src/devices/cpu/h16/h16common.h",
 		MAME_DIR .. "src/devices/cpu/h16/h16bus.cpp",
 		MAME_DIR .. "src/devices/cpu/h16/h16dmac.cpp",
 		MAME_DIR .. "src/devices/cpu/h16/h16dmac.h",
@@ -733,6 +734,7 @@ end
 if opt_tool(CPUS, "H16") then
 	table.insert(disasm_files , MAME_DIR .. "src/devices/cpu/h16/h16dasm.cpp")
 	table.insert(disasm_files , MAME_DIR .. "src/devices/cpu/h16/h16dasm.h")
+	table.insert(disasm_files , MAME_DIR .. "src/devices/cpu/h16/h16common.h")
 end
 
 --------------------------------------------------

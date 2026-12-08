@@ -5,12 +5,16 @@
 
 #pragma once
 
+#include <optional>
+
 class h16_dmac_device : public device_t
 {
 public:
 	h16_dmac_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock);
 
 	void map(address_map &map) ATTR_COLD;
+	// Four register files and pin endpoints. Only channel 0 services
+	// normal single-address memory-to-device words on a level DREQ.
 	void dreq_w(unsigned channel, int state);
 	template <unsigned Channel> auto dma_write_cb() { return m_write_cb[Channel].bind(); }
 	template <unsigned Channel> auto irq_cb() { return m_irq_cb[Channel].bind(); }
@@ -21,10 +25,10 @@ public:
 		bool program;
 		bool supervisor;
 	};
-	bool transfer_ready() const;
-	source transfer_source() const;
-	void transfer_word(u16 data);
-	void transfer_error();
+	std::optional<unsigned> pending_channel() const;
+	source transfer_source(unsigned channel) const;
+	void transfer_word(unsigned channel, u16 data);
+	void transfer_error(unsigned channel);
 	void stop();
 
 protected:
@@ -38,6 +42,7 @@ private:
 	void channel_w(offs_t offset, u16 data, u16 mem_mask);
 	u16 opcr_r();
 	void opcr_w(offs_t offset, u16 data, u16 mem_mask);
+	bool supported_mode(unsigned channel) const;
 	void update_irq(unsigned channel);
 
 	devcb_write16::array<4> m_write_cb;

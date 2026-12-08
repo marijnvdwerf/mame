@@ -7,7 +7,7 @@
 ***************************************************************************/
 
 #include "emu.h"
-#include "h16decode.h"
+#include "h16common.h"
 #include "h16dasm.h"
 
 h16_disassembler::h16_disassembler()
@@ -115,17 +115,7 @@ void h16_disassembler::format_register_list(std::ostream &stream, u16 rl, char b
 
 u8 h16_disassembler::get_cr_size(u8 cr) const
 {
-	switch (cr)
-	{
-	case 0x20: // CCR width is shared with the executor (errata #11).
-		return h16::ccr_transfer_size == 1 ? 0 : 1;
-
-	case 0x01: case 0x80: case 0x81:
-		return 0;
-
-	default:
-		return std::min<u8>(BIT(cr, 5, 2), 2);
-	}
+	return std::countr_zero(h16::control_size(cr));
 }
 
 void h16_disassembler::format_cr(std::ostream &stream, u8 cr) const
@@ -262,14 +252,11 @@ void h16_disassembler::dasm_displacement(std::ostream &stream, offs_t &pc, const
 
 u8 h16_disassembler::dasm_ea_prefix(offs_t &pc, const data_buffer &opcodes, u8 ea, char &bank) const
 {
-	// Only the last prefix selects the bank.
-	for (unsigned prefixes = 0; (ea & 0x7b) == 0x70; ++prefixes)
-	{
-		if (prefixes == h16::ea_prefix_limit)
-			return 0x7f; // Stop at the last byte inspected.
-		bank = BIT(ea, 2) ? 'P' : 'C';
-		ea = opcodes.r8(pc++);
-	}
+	h16::bank regs = h16::bank::global;
+	if (!h16::read_ea_prefixes(ea, regs, [&]() { return opcodes.r8(pc++); }))
+		return 0x7f; // Stop at the last byte inspected.
+	if (regs != h16::bank::global)
+		bank = regs == h16::bank::previous ? 'P' : 'C';
 	return ea;
 }
 
@@ -534,7 +521,7 @@ bool h16_disassembler::dasm_ea(std::ostream &stream, offs_t &pc, const h16_disas
 	{
 		// Register double indirect (only 8-bit and 32-bit displacements allowed)
 		u8 xb = opcodes.r8(pc++);
-		if ((xb & 0x50) == 0x50)
+		if (h16::valid_double_indirect(xb))
 		{
 			stream << "@";
 			u32 ds1 = BIT(xb, 5) ? opcodes.r32(std::exchange(pc, pc + 4)) : s32(s8(opcodes.r8(pc++)));
@@ -757,7 +744,11 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 		char bank = 0;
 		u8 ea = opcodes.r8(pc++);
 		ea = dasm_ea_prefix(pc, opcodes, ea, bank);
-		dasm_ea(eadbuf, pc, opcodes, ea, bank, ea_mode::MEMORY, op & 0x03);
+		if (!dasm_ea(eadbuf, pc, opcodes, ea, bank, ea_mode::MEMORY, op & 0x03))
+		{
+			stream << eadbuf.str();
+			break;
+		}
 		format_register_list(stream, opcodes.r16(pc), bank);
 		pc += 2;
 		util::stream_format(stream, ", %s", eadbuf.str());
@@ -770,7 +761,8 @@ offs_t h16_disassembler::disassemble(std::ostream &stream, offs_t pc, const h16_
 		char bank = 0;
 		u8 ea = opcodes.r8(pc++);
 		ea = dasm_ea_prefix(pc, opcodes, ea, bank);
-		dasm_ea(stream, pc, opcodes, ea, bank, ea_mode::MEMORY, op & 0x03);
+		if (!dasm_ea(stream, pc, opcodes, ea, bank, ea_mode::MEMORY, op & 0x03))
+			break;
 		stream << ", ";
 		format_register_list(stream, opcodes.r16(pc), bank);
 		pc += 2;

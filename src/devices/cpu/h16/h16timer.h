@@ -16,6 +16,7 @@ public:
 protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
+	virtual void device_clock_changed() override;
 
 private:
 	enum { UCR, CCRA, CCRB, CNTR, STR };
@@ -34,6 +35,8 @@ private:
 	devcb_write8 m_irq_cb;
 	emu_timer *m_timer = nullptr;
 	attotime m_last_tick;
+	attotime m_stopped_phase; // Fractional counter progress in input clocks, scaled to 1 Hz
+	u32 m_tick_clock = 0;
 	u16 m_registers[5]{};
 	u16 m_flags_read = 0;
 	u8 m_read_low = 0;

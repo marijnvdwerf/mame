@@ -2,6 +2,7 @@
 
 #include "emu.h"
 #include "hd641016.h"
+#include "h16decode.h"
 
 hd641016_device::operand hd641016_device::resolve(const h16::ea_spec &ea)
 {

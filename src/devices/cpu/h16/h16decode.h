@@ -5,12 +5,11 @@
 
 #pragma once
 
+#include "h16common.h"
+
 #include <array>
-#include <cstdint>
 
 namespace h16 {
-
-inline constexpr uint32_t address_mask = 0xffffff;
 
 enum class operation : uint8_t
 {
@@ -35,8 +34,6 @@ enum class ea_mode : uint8_t
 	scaled, indexed, pc_relative, pc_indexed, double_indirect
 };
 
-enum class bank : uint8_t { global, current, previous };
-enum class flow : uint8_t { next, branch, conditional, call, conditional_call, return_ };
 enum class decode_error : uint8_t { none, primary, secondary, operand, prefix_limit };
 
 struct ea_spec
@@ -64,7 +61,6 @@ struct opcode_desc
 	encoding format = encoding::none;
 	uint8_t size = 0;
 	uint8_t cycles = 2;
-	flow control = flow::next;
 };
 
 struct decoded_instruction
@@ -83,27 +79,24 @@ struct decoded_instruction
 struct control_reg
 {
 	uint8_t code;
-	uint8_t size;
 	uint32_t mask;
 	bool supervisor;
+
+	constexpr unsigned size() const { return control_size(code); }
 };
 
-// Errata #11: tables 16-9 and 16-10 disagree. Use the byte transfer pending hardware evidence.
-inline constexpr uint8_t ccr_transfer_size = 1;
-inline constexpr unsigned ea_prefix_limit = 32;
-
 inline constexpr control_reg control_registers[] = {
-	{ 0x01, 1, 0x07,       false }, // VBNR
-	{ 0x20, ccr_transfer_size, 0x1f, false }, // CCR
-	{ 0x40, 4, 0xffffffff, false }, // CBNR
-	{ 0x41, 4, 0xffffffff, false }, // BSP
-	{ 0x80, 1, 0xff,       true  }, // BMR
-	{ 0x81, 1, 0xff,       true  }, // GBNR
-	{ 0xa0, 2, 0xb71f,     true  }, // SR
-	{ 0xc0, 4, 0xffffff,   true  }, // EBR
-	{ 0xc1, 4, 0xfffc00,   true  }, // RBR
-	{ 0xc2, 4, 0xffffffff, true  }, // USP
-	{ 0xc3, 4, 0xff0000,   true  }  // IBR
+	{ 0x01, 0x07,       false }, // VBNR
+	{ 0x20, 0x1f,       false }, // CCR
+	{ 0x40, 0xffffffff, false }, // CBNR
+	{ 0x41, 0xffffffff, false }, // BSP
+	{ 0x80, 0xff,       true  }, // BMR
+	{ 0x81, 0xff,       true  }, // GBNR
+	{ 0xa0, 0xb71f,     true  }, // SR
+	{ 0xc0, 0xffffff,   true  }, // EBR
+	{ 0xc1, 0xfffc00,   true  }, // RBR
+	{ 0xc2, 0xffffffff, true  }, // USP
+	{ 0xc3, 0xff0000,   true  }  // IBR
 };
 
 constexpr control_reg control_register(uint8_t code)
@@ -112,14 +105,7 @@ constexpr control_reg control_register(uint8_t code)
 		if (reg.code == code)
 			return reg;
 
-	const unsigned size = (code >> 5) & 3;
-	return { code, uint8_t(1U << (size == 3 ? 2 : size)), 0, false };
-}
-
-constexpr uint32_t sign_extend(uint32_t value, unsigned bits)
-{
-	const uint32_t sign = uint32_t(1) << (bits - 1);
-	return (value ^ sign) - sign;
+	return { code, 0, false };
 }
 
 inline constexpr auto primary_opcodes = [] {
@@ -127,14 +113,14 @@ inline constexpr auto primary_opcodes = [] {
 	using enc = encoding;
 	std::array<opcode_desc, 256> table{};
 	const auto put = [&table](unsigned byte, op action, enc format = enc::none, unsigned size = 0,
-			unsigned cycles = 2, flow control = flow::next)
+			unsigned cycles = 2)
 	{
-		table[byte] = { action, format, uint8_t(size), uint8_t(cycles), control };
+		table[byte] = { action, format, uint8_t(size), uint8_t(cycles) };
 	};
-	const auto sized = [&put](unsigned byte, op action, enc format, unsigned cycles = 2, flow control = flow::next)
+	const auto sized = [&put](unsigned byte, op action, enc format, unsigned cycles = 2)
 	{
 		for (unsigned size = 0; size < 3; ++size)
-			put(byte + size, action, format, 1U << size, cycles, control);
+			put(byte + size, action, format, 1U << size, cycles);
 	};
 
 	const op basic[] = { op::add, op::sub, op::cmp, op::mov };
@@ -166,23 +152,23 @@ inline constexpr auto primary_opcodes = [] {
 	sized(0x90, op::not_, enc::ea_dest);
 	put(0x94, op::string, enc::string, 1, 0);
 	put(0x95, op::string, enc::string, 2, 0);
-	sized(0x98, op::branch, enc::relative, 2, flow::branch);
-	put(0x9b, op::jmp, enc::ea_address, 4, 3, flow::branch);
+	sized(0x98, op::branch, enc::relative, 2);
+	put(0x9b, op::jmp, enc::ea_address, 4, 3);
 	sized(0x9c, op::negx, enc::ea_dest);
-	sized(0xa0, op::branch, enc::relative, 2, flow::conditional);
+	sized(0xa0, op::branch, enc::relative, 2);
 	put(0xa3, op::dadd, enc::two_ea, 1, 5);
-	sized(0xa4, op::branch, enc::conditional, 3, flow::conditional);
+	sized(0xa4, op::branch, enc::conditional, 3);
 	put(0xa7, op::dsub, enc::two_ea, 1, 5);
-	sized(0xa8, op::bsr, enc::relative, 4, flow::call);
-	put(0xab, op::jsr, enc::ea_address, 4, 4, flow::call);
+	sized(0xa8, op::bsr, enc::relative, 4);
+	put(0xab, op::jsr, enc::ea_address, 4, 4);
 	sized(0xac, op::extu, enc::extend);
 	put(0xaf, op::dneg, enc::ea_dest, 1, 4);
-	sized(0xb0, op::branch, enc::relative, 2, flow::conditional);
+	sized(0xb0, op::branch, enc::relative, 2);
 	put(0xb3, op::xch, enc::reg_reg, 4);
-	sized(0xb4, op::scb, enc::scb, 3, flow::conditional);
+	sized(0xb4, op::scb, enc::scb, 3);
 	put(0xb7, op::set, enc::set, 1);
-	sized(0xb8, op::rtd, enc::displacement, 4, flow::return_);
-	put(0xbb, op::rts, enc::none, 0, 3, flow::return_);
+	sized(0xb8, op::rtd, enc::displacement, 4);
+	put(0xbb, op::rts, enc::none, 0, 3);
 	sized(0xbc, op::exts, enc::extend);
 	put(0xbf, op::mova, enc::two_ea, 4, 3);
 	for (unsigned byte = 0xc0; byte < 0xd0; ++byte)
@@ -207,10 +193,10 @@ inline constexpr auto primary_opcodes = [] {
 	put(0xee, op::mul, enc::multiply, 0, 12);
 	put(0xef, op::div, enc::multiply, 0, 24);
 	put(0xf0, op::reset, enc::none, 0, 0);
-	put(0xf1, op::rte, enc::none, 0, 5, flow::return_);
-	put(0xf2, op::trapa, enc::selector, 0, 4, flow::call);
-	put(0xf3, op::trap, enc::selector, 0, 4, flow::conditional_call);
-	put(0xf4, op::rtr, enc::none, 0, 5, flow::return_);
+	put(0xf1, op::rte, enc::none, 0, 5);
+	put(0xf2, op::trapa, enc::selector, 0, 4);
+	put(0xf3, op::trap, enc::selector, 0, 4);
+	put(0xf4, op::rtr, enc::none, 0, 5);
 	put(0xf5, op::sleep);
 	const op cr_ops[] = { op::andc, op::orc, op::xorc, op::ldc, op::stc };
 	for (unsigned i = 0; i < 5; ++i)
@@ -371,7 +357,7 @@ public:
 			break;
 		case enc::control:
 			m_insn.selector = next();
-			field = control_register(m_insn.selector).size;
+			field = control_register(m_insn.selector).size();
 			if (action == op::stc)
 				m_insn.dst = ea(field, ea_use::write);
 			else
@@ -468,19 +454,14 @@ private:
 	{
 		ea_spec result;
 		result.size = size;
-		unsigned code = next();
+		uint8_t code = next();
 		result.accumulator = bool(code & 0x80);
-		code &= 0x7f;
-		for (unsigned prefixes = 0; code == 0x70 || code == 0x74; ++prefixes)
+		if (!read_ea_prefixes(code, result.regs, [this]() { return next(); }))
 		{
-			if (prefixes == ea_prefix_limit)
-			{
-				fail(decode_error::prefix_limit, previous());
-				return result;
-			}
-			result.regs = code == 0x70 ? bank::current : bank::previous;
-			code = next() & 0x7f;
+			fail(decode_error::prefix_limit, previous());
+			return result;
 		}
+		code &= 0x7f;
 		result.field_pc = previous();
 		result.base = code & 15;
 
@@ -534,7 +515,7 @@ private:
 		else if (code == 0x7e)
 		{
 			const unsigned ext = next();
-			if ((ext & 0x50) == 0x50)
+			if (valid_double_indirect(ext))
 			{
 				result.mode = ea_mode::double_indirect;
 				result.base = ext & 15;

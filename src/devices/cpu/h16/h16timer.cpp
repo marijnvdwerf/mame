@@ -28,7 +28,10 @@ h16_timer_device::h16_timer_device(const machine_config &mconfig, const char *ta
 void h16_timer_device::device_start()
 {
 	m_timer = timer_alloc(FUNC(h16_timer_device::expire), this);
+	m_tick_clock = clock();
 	save_item(NAME(m_last_tick));
+	save_item(NAME(m_stopped_phase));
+	save_item(NAME(m_tick_clock));
 	save_item(NAME(m_registers));
 	save_item(NAME(m_flags_read));
 	save_item(NAME(m_read_low));
@@ -42,8 +45,31 @@ void h16_timer_device::device_reset()
 	m_flags_read = 0;
 	m_read_low = m_write_low = 0;
 	m_last_tick = machine().time();
+	m_stopped_phase = attotime::zero;
 	m_timer->adjust(attotime::never);
 	update_irq();
+}
+
+void h16_timer_device::device_clock_changed()
+{
+	const u32 new_clock = clock();
+	if (new_clock == m_tick_clock)
+		return;
+
+	const attotime now = machine().time();
+	// The framework has already changed clock(). Finish any whole counts at
+	// the previous rate and express the prescaler's remainder in input clocks.
+	update(now);
+	if (m_tick_clock && divider())
+		m_stopped_phase = (now - m_last_tick) * m_tick_clock;
+
+	m_tick_clock = new_clock;
+	if (m_tick_clock)
+	{
+		m_last_tick = now - m_stopped_phase / m_tick_clock;
+		m_stopped_phase = attotime::zero;
+	}
+	schedule(now);
 }
 
 void h16_timer_device::map(address_map &map)
@@ -73,12 +99,12 @@ u32 h16_timer_device::next_event() const
 
 u32 h16_timer_device::elapsed_ticks(attotime now, unsigned divisor) const
 {
-	if (now <= m_last_tick)
+	if (!m_tick_clock || now <= m_last_tick)
 		return 0;
 	const attotime elapsed = now - m_last_tick;
-	const u32 ticks = elapsed.as_ticks(clock()) / divisor;
+	const u32 ticks = elapsed.as_ticks(m_tick_clock) / divisor;
 	// Correct for the truncated attosecond duration of one clock.
-	return ticks + (elapsed >= clocks_to_attotime((ticks + 1) * divisor));
+	return ticks + (elapsed >= attotime::from_ticks((ticks + 1) * divisor, m_tick_clock));
 }
 
 void h16_timer_device::update(attotime now)
@@ -90,7 +116,7 @@ void h16_timer_device::update(attotime now)
 	u32 ticks = elapsed_ticks(now, divisor);
 	if (!ticks)
 		return;
-	m_last_tick += clocks_to_attotime(ticks * divisor);
+	m_last_tick += attotime::from_ticks(ticks * divisor, m_tick_clock);
 	u32 event = next_event();
 	while (ticks >= event)
 	{
@@ -117,7 +143,9 @@ void h16_timer_device::update(attotime now)
 void h16_timer_device::schedule(attotime now)
 {
 	const unsigned divisor = divider();
-	m_timer->adjust(divisor ? m_last_tick + clocks_to_attotime(next_event() * divisor) - now : attotime::never);
+	m_timer->adjust(divisor && m_tick_clock
+			? m_last_tick + attotime::from_ticks(next_event() * divisor, m_tick_clock) - now
+			: attotime::never);
 }
 
 TIMER_CALLBACK_MEMBER(h16_timer_device::expire)
@@ -212,6 +240,7 @@ void h16_timer_device::register_w(offs_t offset, u16 data, u16 mem_mask)
 	if (old_divisor != divider())
 	{
 		m_last_tick = now;
+		m_stopped_phase = attotime::zero;
 		if (divider() && !m_registers[UCR])
 			m_registers[STR] = (m_registers[STR] & ~OLS) | bool(m_registers[CNTR] & OLB);
 	}

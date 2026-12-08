@@ -3,6 +3,11 @@
 #include "emu.h"
 #include "hd641016.h"
 
+#define LOG_ASCI (1U << 1)
+#define LOG_REFRESH (1U << 2)
+
+#include "logmacro.h"
+
 namespace {
 
 constexpr u16 MCR_MASK = 0xf1ff;
@@ -15,7 +20,7 @@ constexpr u16 AWCR_ALV = 0x40;
 
 void hd641016_device::ram_map(address_map &map)
 {
-	map(0x000, 0x3ff).ram().share("ram");
+	map(0x000, 0x3ff).ram().share(m_ram_words);
 }
 
 void hd641016_device::io_map(address_map &map)
@@ -38,7 +43,7 @@ void hd641016_device::io_map(address_map &map)
 				COMBINE_DATA(&m_mcr);
 				m_mcr &= MCR_MASK;
 				if (!refresh_was_enabled && (m_mcr & MCR_REFE) && !machine().side_effects_disabled())
-					logerror("H16: %06X enabled unimplemented DRAM refresh\n", m_ppc);
+					LOGMASKED(LOG_REFRESH, "%s: %06X enabled unimplemented DRAM refresh\n", tag(), m_ppc);
 			}));
 }
 
@@ -67,15 +72,9 @@ void hd641016_device::cs_w(offs_t offset, u16 data, u16 mem_mask)
 
 void hd641016_device::log_peripheral_access(unsigned offset, bool write)
 {
-	if (machine().side_effects_disabled())
-		return;
-	const u8 bit = u8(1) << write;
-	if (!(m_peripheral_logged & bit))
-	{
-		logerror("H16: %06X %s of unimplemented ASCI at %06X\n", m_ppc, write ? "write" : "read",
+	if (!machine().side_effects_disabled())
+		LOGMASKED(LOG_ASCI, "%s: %06X %s of unimplemented ASCI at %06X\n", tag(), m_ppc, write ? "write" : "read",
 				m_ibr | 0xfe00 | offset);
-		m_peripheral_logged |= bit;
-	}
 }
 
 bool hd641016_device::ram_contains(u32 address) const

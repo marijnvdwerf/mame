@@ -2,6 +2,7 @@
 
 #include "emu.h"
 #include "hd641016.h"
+#include "h16decode.h"
 
 void hd641016_device::execute_multiple(const h16::decoded_instruction &insn)
 {
