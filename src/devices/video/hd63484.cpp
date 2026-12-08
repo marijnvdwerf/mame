@@ -418,13 +418,14 @@ inline void hd63484_device::fifo_w_clear()
 
 inline void hd63484_device::queue_w(uint8_t data)
 {
-	if (m_fifo_ptr < 15)
+	const int last = std::size(m_fifo) - 1;
+	if (m_fifo_ptr < last)
 	{
 		m_fifo_ptr++;
 
 		m_fifo[m_fifo_ptr] = data;
 
-		if (m_fifo_ptr == 16)
+		if (m_fifo_ptr == last)
 			m_sr &= ~HD63484_SR_WFR;
 
 		m_sr &= ~HD63484_SR_WFE;
@@ -474,13 +475,14 @@ inline void hd63484_device::fifo_r_clear()
 
 inline void hd63484_device::queue_r(uint8_t data)
 {
-	if (m_fifo_r_ptr < 15)
+	const int last = std::size(m_fifo_r) - 1;
+	if (m_fifo_r_ptr < last)
 	{
 		m_fifo_r_ptr++;
 
 		m_fifo_r[m_fifo_r_ptr] = data;
 
-		if (m_fifo_r_ptr == 16)
+		if (m_fifo_r_ptr == last)
 			m_sr |= HD63484_SR_RFF;
 
 		m_sr |= HD63484_SR_RFR;
@@ -538,7 +540,10 @@ int hd63484_device::get_ppmc()
 inline void hd63484_device::recompute_parameters()
 {
 	if (!m_auto_configure_screen)
+	{
+		update_cud2();
 		return;
+	}
 
 	if (LOG)
 	{
@@ -556,8 +561,11 @@ inline void hd63484_device::recompute_parameters()
 	if (BIT(m_dcr, 11)) vbstart += m_sp[2];
 
 	// bail out if screen params aren't valid
-	if (m_hc == 0 || m_vc == 0 || hbstart > htotal || vbstart <= m_vds)
+	if (m_hc == 0 || m_vds >= m_vc || hbstart > htotal || vbstart <= m_vds)
+	{
+		update_cud2();
 		return;
+	}
 
 	rectangle visarea = screen().visible_area();
 	visarea.set(hbend, hbstart - 1, m_vds, vbstart - 1);
@@ -1892,7 +1900,7 @@ void hd63484_device::update_cud2()
 	if (m_cud2_cb.isunset())
 		return;
 
-	// In crosshair mode CUD2 follows the vertical graphic cursor interval.
+	// This models the steady vertical graphic cursor output in crosshair mode.
 	const unsigned mode = m_vreg[0xe8] >> 6;
 	const int skew = BIT(m_omr, 10, 2);
 	const int first = ((m_vreg[0x9a] & 15) << 8) | m_vreg[0x9b];
@@ -1904,7 +1912,21 @@ void hd63484_device::update_cud2()
 		return;
 	}
 
+	if (first == 0 && last == m_vc - 1)
+	{
+		m_cud2_timer->adjust(attotime::never);
+		m_cud2_cb(ASSERT_LINE);
+		return;
+	}
+
 	const int x = skew * get_ppmc();
+	if (m_vc > screen().height() || x >= screen().width())
+	{
+		m_cud2_timer->adjust(attotime::never);
+		m_cud2_cb(CLEAR_LINE);
+		return;
+	}
+
 	const attotime start = screen().time_until_pos(first, x);
 	const attotime end = screen().time_until_pos((last + 1) % m_vc, x);
 	const bool active = end < start;
@@ -1971,15 +1993,19 @@ void hd63484_device::video_registers_w(int offset)
 			process_fifo();
 			break;
 
-		case 0x02: // Command Entry
-
+		case 0x02: // Command Control Register
+		{
+			const bool gbm_changed = (m_ccr ^ vreg_data) & 0x0700;
 			if (vreg_data & HD63484_CCR_ABT)
 				exec_abort_sequence();
 
 			m_ccr = vreg_data;
 			update_drq();
 			update_irq();
+			if (gbm_changed)
+				update_cud2();
 			break;
+		}
 
 		case 0x04:
 			logerror("OMR: %04x\n", vreg_data);
@@ -2078,10 +2104,14 @@ uint16_t hd63484_device::read16(offs_t offset)
 	if (BIT(offset, 0))
 	{
 		// Read control register
+		const bool side_effects = !machine().side_effects_disabled();
 		uint16_t res;
 
 		if(m_ar == 0) // FIFO read
 		{
+			if (!side_effects)
+				return (uint16_t(m_fifo_r[0]) << 8) | m_fifo_r[1];
+
 			uint8_t data;
 
 			dequeue_r(&data);
@@ -2093,7 +2123,8 @@ uint16_t hd63484_device::read16(offs_t offset)
 		else
 			res = video_registers_r(m_ar);
 
-		inc_ar(2);
+		if (side_effects)
+			inc_ar(2);
 
 		return res;
 	}
@@ -2129,17 +2160,22 @@ uint8_t hd63484_device::read8(offs_t offset)
 	if (BIT(offset, 0))
 	{
 		// Read control register
+		const bool side_effects = !machine().side_effects_disabled();
 		uint8_t res = 0xff;
 
 		if(m_ar < 2) // FIFO read
 		{
+			if (!side_effects)
+				return m_fifo_r[0];
+
 			dequeue_r(&res);
 			update_irq();
 		}
 		else
 			res = video_registers_r(m_ar & 0xfe) >> (m_ar & 1 ? 0 : 8);
 
-		inc_ar(1);
+		if (side_effects)
+			inc_ar(1);
 
 		return res;
 	}
@@ -2196,7 +2232,9 @@ void hd63484_device::device_start()
 
 void hd63484_device::device_reset()
 {
-	m_sr = HD63484_SR_CED | HD63484_SR_WFR | HD63484_SR_WFE;
+	m_sr = HD63484_SR_CED;
+	fifo_w_clear();
+	fifo_r_clear();
 	m_ccr = m_omr = m_edg = m_dcr = m_hsw = 0;
 	m_hc = m_hds = m_hdw = m_hws = m_hww = 0;
 	m_vc = m_vws = m_vww = m_vds = m_vsw = 0;
@@ -2218,8 +2256,6 @@ void hd63484_device::device_reset()
 	m_dma_d0 = m_dma_d1 = 0;
 
 	memset(m_vreg, 0, sizeof(m_vreg));
-	memset(m_fifo, 0, sizeof(m_fifo));
-	memset(m_fifo_r, 0, sizeof(m_fifo_r));
 	memset(m_pr, 0, sizeof(m_pr));
 	memset(m_rwp, 0, sizeof(m_rwp));
 	memset(m_mwr, 0, sizeof(m_mwr));
@@ -2305,22 +2341,23 @@ void hd63484_device::draw_graphics_line(bitmap_ind16 &bitmap, const rectangle &c
 
 uint32_t hd63484_device::update_screen(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	int l0 = cliprect.top() + (BIT(m_dcr, 13) ? m_sp[0] : 0);
-	int l1 = l0 + m_sp[1];
-	int l2 = l1 + (BIT(m_dcr, 11) ? m_sp[2] : 0);
+	const int upper_start = m_vds;
+	const int base_start = upper_start + (BIT(m_dcr, 13) ? m_sp[0] : 0);
+	const int lower_start = base_start + m_sp[1];
+	const int display_end = lower_start + (BIT(m_dcr, 11) ? m_sp[2] : 0);
 
 	if(m_omr & 0x4000)
 	{
-		for(int y=cliprect.top(); y<=cliprect.bottom(); y++)
+		for (int y = std::max(cliprect.top(), upper_start); y <= cliprect.bottom() && y < display_end; y++)
 		{
 			bool ins_window = BIT(m_dcr, 9) && y >= m_vws && y < m_vws+m_vww;
 
-			if (BIT(m_dcr, 13) && y >= cliprect.top() && y < l0)
-				draw_graphics_line(bitmap, cliprect, cliprect.top(), y, 0, BIT(m_dcr, 12), ins_window);
-			else if (y >= l0 && y < l1)
-				draw_graphics_line(bitmap, cliprect, l0, y, 1, BIT(m_dcr, 14), ins_window);
-			else if (BIT(m_dcr, 11) && y >= l1 && y < l2)
-				draw_graphics_line(bitmap, cliprect, l1, y, 2, BIT(m_dcr, 10), ins_window);
+			if (y < base_start)
+				draw_graphics_line(bitmap, cliprect, upper_start, y, 0, BIT(m_dcr, 12), ins_window);
+			else if (y < lower_start)
+				draw_graphics_line(bitmap, cliprect, base_start, y, 1, BIT(m_dcr, 14), ins_window);
+			else
+				draw_graphics_line(bitmap, cliprect, lower_start, y, 2, BIT(m_dcr, 10), ins_window);
 		}
 	}
 	return 0;
