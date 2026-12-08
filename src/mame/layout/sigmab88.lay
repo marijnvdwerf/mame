@@ -1,0 +1,210 @@
+<?xml version="1.0"?>
+<!--
+license:CC0-1.0
+-->
+<mamelayout version="2">
+	<element name="cool104_select" defstate="0">
+		<disk state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</disk>
+		<disk state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</disk>
+		<text string="SELECT">
+			<bounds x="0.08" y="0.28" width="0.84" height="0.44" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="freedeal_select" defstate="0">
+		<disk state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</disk>
+		<disk state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</disk>
+		<text string="HOLD">
+			<bounds x="0.08" y="0.28" width="0.84" height="0.44" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="payout" defstate="0">
+		<rect state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</rect>
+		<rect state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</rect>
+		<text string="PAY OUT">
+			<bounds x="0.08" y="0.12" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+		<text string="COINS">
+			<bounds x="0.08" y="0.51" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="collect" defstate="0">
+		<rect state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</rect>
+		<rect state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</rect>
+		<text string="COLLECT">
+			<bounds x="0.08" y="0.28" width="0.84" height="0.44" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="cool104_double" defstate="0">
+		<rect state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</rect>
+		<rect state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</rect>
+		<text string="HALF">
+			<bounds x="0.08" y="0.12" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+		<text string="DOUBLE">
+			<bounds x="0.08" y="0.51" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="freedeal_double" defstate="0">
+		<rect state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</rect>
+		<rect state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</rect>
+		<text string="DOUBLE">
+			<bounds x="0.08" y="0.12" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+		<text string="UP">
+			<bounds x="0.08" y="0.51" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="bet" defstate="0">
+		<rect state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</rect>
+		<rect state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</rect>
+		<text string="1 BET">
+			<bounds x="0.08" y="0.28" width="0.84" height="0.44" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="repeat_bet" defstate="0">
+		<rect state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</rect>
+		<rect state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</rect>
+		<text string="REPEAT">
+			<bounds x="0.08" y="0.12" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+		<text string="BET">
+			<bounds x="0.08" y="0.51" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="cool104_deal" defstate="0">
+		<rect state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</rect>
+		<rect state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</rect>
+		<text string="START">
+			<bounds x="0.08" y="0.12" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+		<text string="DOUBLE">
+			<bounds x="0.08" y="0.51" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="freedeal_deal" defstate="0">
+		<rect state="0">
+			<color red="0.54" green="0.51" blue="0.44" />
+		</rect>
+		<rect state="1">
+			<color red="1.0" green="0.87" blue="0.52" />
+		</rect>
+		<text string="DEAL">
+			<bounds x="0.08" y="0.12" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+		<text string="DRAW">
+			<bounds x="0.08" y="0.51" width="0.84" height="0.37" />
+			<color red="0.08" green="0.07" blue="0.06" />
+		</text>
+	</element>
+
+	<element name="panel">
+		<rect><color red="0.21" green="0.21" blue="0.22" /></rect>
+	</element>
+
+	<element name="tower" defstate="0">
+		<disk state="0"><color red="0.35" green="0.31" blue="0.25" /></disk>
+		<disk state="1"><color red="1.0" green="0.87" blue="0.52" /></disk>
+	</element>
+
+	<view name="Cabinet Panel">
+		<screen index="0">
+			<bounds x="0" y="0" width="544" height="408" />
+		</screen>
+		<element ref="panel">
+			<bounds x="0" y="408" width="544" height="107" />
+		</element>
+		<repeat count="5">
+			<param name="card" start="1" increment="1" />
+			<param name="x" start="116" increment="83" />
+			<param name="mask" start="0x0800" lshift="1" />
+			<element name="lamp_card~card~" ref="~deviceshortname~_select" inputtag="IN1" inputmask="~mask~">
+				<bounds x="~x~" y="418" width="40" height="40" />
+			</element>
+		</repeat>
+		<repeat count="3">
+			<param name="lamp" start="1" increment="1" />
+			<param name="x" start="19" increment="22" />
+			<element name="tower_lamp~lamp~" ref="tower">
+				<bounds x="~x~" y="431" width="14" height="14" />
+			</element>
+		</repeat>
+		<element name="lamp_payout" ref="payout" inputtag="IN1" inputmask="0x0001">
+			<bounds x="17" y="467" width="63" height="37" />
+		</element>
+		<element name="lamp_credit_play" ref="collect" inputtag="IN1" inputmask="0x0020">
+			<bounds x="105" y="467" width="62" height="37" />
+		</element>
+		<element name="lamp_double" ref="~deviceshortname~_double" inputtag="IN1" inputmask="0x0400">
+			<bounds x="188" y="467" width="62" height="37" />
+		</element>
+		<element name="lamp_bet" ref="bet" inputtag="IN1" inputmask="0x0040">
+			<bounds x="271" y="467" width="62" height="37" />
+		</element>
+		<element name="lamp_repeat_bet" ref="repeat_bet" inputtag="IN1" inputmask="0x0100">
+			<bounds x="354" y="467" width="62" height="37" />
+		</element>
+		<element name="lamp_deal" ref="~deviceshortname~_deal" inputtag="IN1" inputmask="0x0200">
+			<bounds x="426" y="467" width="84" height="37" />
+		</element>
+	</view>
+</mamelayout>
