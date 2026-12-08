@@ -38,12 +38,22 @@
     and working display transfers. The ACRTC clock divider and PCM resistor
     DAC are also inferred. Coin and hopper sensor timings are provisional.
 
-    Cool 104: enabling the Bill Validator DIP (SW2:10) selects the
-    unimplemented serial bill-validator path.
-    Progressive/network peripherals are incomplete on both sets.
+    Bill acceptance requires SW1:10 and SW2:10. Cool 104 also needs
+    the CBV device in its bill validator slot. Free Deal uses parallel I/O.
+
+    Cool 104: starting with blank EEPROM and both bill switches on can
+    leave the firmware's credit limits at zero even after CBV identification.
+    Initialize the operator settings with the bill switches off before
+    enabling them.
+
+    Free Deal: Progressive defaults to off. With SW1:8 on and the factory
+    link settings, the game reaches attract but shows "Please Set PROG. Type"
+    and disables pay-in. The ASCI1 link controller is unemulated.
 */
 
 #include "emu.h"
+
+#include "sigmab88_bill.h"
 
 #include "cpu/h16/hd641016.h"
 #include "machine/74259.h"
@@ -97,6 +107,8 @@ public:
 	}
 
 	void sigmab88(machine_config &config);
+	void cool104(machine_config &config);
+	void freedeal(machine_config &config);
 	void init_cool104();
 	void init_freedeal();
 	int sda_r();
@@ -363,8 +375,8 @@ void sigmab88_state::h16_map(address_map &map)
 	map(0x107a0a, 0x107a0b).w(FUNC(sigmab88_state::sda_w)).umask16(0x00ff);
 	map(0x107a0c, 0x107a0d).w(FUNC(sigmab88_state::dip_load_w)).umask16(0x00ff);
 	map(0x107a0e, 0x107a0f).w(FUNC(sigmab88_state::scl_w)).umask16(0x00ff);
-	// Other writes in this block are associated with optional bill validators.
-	map(0x107c0a, 0x107c0b).lw8(NAME([this](u8 data) { m_output_latch[7]->write_d0(5, data); })).umask16(0x00ff);
+	// Logical selects for the bill-validator controls and Lamp 36.
+	map(0x107c00, 0x107c0f).w(m_output_latch[7], FUNC(hc259_device::write_d0)).umask16(0x00ff);
 	map(0x108000, 0x10bfff).ram().w(m_palette, FUNC(palette_device::write16)).share("palette");
 	map(0x200000, 0x2fffff).rom().region("data", 0);
 	map(0xc00000, 0xc7ffff).rom().region("maincpu", 0);
@@ -439,7 +451,9 @@ static INPUT_PORTS_START(sigmab88)
 	PORT_DIPSETTING(0x0080, DEF_STR(Off))
 	PORT_DIPSETTING(0x0000, DEF_STR(On))
 	PORT_DIPUNKNOWN_DIPLOC(0x0100, 0x0100, "SW1:9")
-	PORT_DIPUNKNOWN_DIPLOC(0x0200, 0x0200, "SW1:10")
+	PORT_DIPNAME(0x0200, 0x0200, "Bill Acceptance") PORT_DIPLOCATION("SW1:10")
+	PORT_DIPSETTING(0x0200, DEF_STR(Off))
+	PORT_DIPSETTING(0x0000, DEF_STR(On))
 	PORT_DIPNAME(0x0c00, 0x0c00, "Double Down Kind") PORT_DIPLOCATION("SW2:1,2")
 	PORT_DIPSETTING(0x0c00, DEF_STR(Standard))
 	PORT_DIPSETTING(0x0400, "High and Low")
@@ -477,6 +491,14 @@ static INPUT_PORTS_START(freedeal)
 	PORT_BIT(0x4000, IP_ACTIVE_LOW, IPT_POKER_HOLD4)
 	PORT_BIT(0x8000, IP_ACTIVE_LOW, IPT_POKER_HOLD5)
 
+	PORT_MODIFY("IN3")
+	PORT_BIT(0x003f, IP_ACTIVE_HIGH, IPT_CUSTOM) PORT_CUSTOM_DEVICE_MEMBER("billvalidator", FUNC(b88_parallel_bill_device::status_r))
+	PORT_BIT(0xffc0, IP_ACTIVE_LOW, IPT_UNKNOWN)
+
+	PORT_MODIFY("IN4")
+	PORT_BIT(0x003f, IP_ACTIVE_HIGH, IPT_CUSTOM) PORT_CUSTOM_DEVICE_MEMBER("billvalidator", FUNC(b88_parallel_bill_device::status_r))
+	PORT_BIT(0xff80, IP_ACTIVE_LOW, IPT_UNKNOWN)
+
 	PORT_MODIFY("DSW0")
 	PORT_DIPUNKNOWN_DIPLOC(0x0002, 0x0002, "SW1:2")
 	PORT_DIPUNKNOWN_DIPLOC(0x0004, 0x0004, "SW1:3")
@@ -488,7 +510,6 @@ static INPUT_PORTS_START(freedeal)
 	PORT_DIPNAME(0x0002, 0x0002, "Colouring") PORT_DIPLOCATION("SW2:8")
 	PORT_DIPSETTING(0x0002, "IM")
 	PORT_DIPSETTING(0x0000, "Wide")
-	PORT_DIPUNKNOWN_DIPLOC(0x0008, 0x0008, "SW2:10")
 INPUT_PORTS_END
 
 void sigmab88_state::sigmab88(machine_config &config)
@@ -577,6 +598,30 @@ void sigmab88_state::sigmab88(machine_config &config)
 	SPEAKER(config, "mono").front_center();
 }
 
+void sigmab88_state::cool104(machine_config &config)
+{
+	sigmab88(config);
+
+	// Only TXD and RXD have been identified for the CBV link.
+	auto &validator(RS232_PORT(config, "billvalidator",
+			[](device_slot_interface &slot) { slot.option_add("cbv", B88_CBV); }, nullptr));
+	m_maincpu->asci_txd_cb<0>().set(validator, FUNC(rs232_port_device::write_txd));
+	validator.rxd_handler().set(m_maincpu, FUNC(hd641016_device::asci_rxd_w<0>));
+}
+
+void sigmab88_state::freedeal(machine_config &config)
+{
+	sigmab88(config);
+
+	auto &validator(B88_PARALLEL_BILL(config, "billvalidator", 0));
+	// Normally the firmware reads 104610. Its alternate 104600 read path
+	// strobes Q6/Q7. Both selects see the same validator lines here.
+	m_output_latch[7]->q_out_cb<0>().set(validator, FUNC(b88_parallel_bill_device::reset_w));
+	m_output_latch[7]->q_out_cb<1>().set(validator, FUNC(b88_parallel_bill_device::enable_w));
+	m_output_latch[7]->q_out_cb<2>().set(validator, FUNC(b88_parallel_bill_device::return_w));
+	m_output_latch[7]->q_out_cb<3>().set(validator, FUNC(b88_parallel_bill_device::stack_w));
+}
+
 ROM_START( cool104 )
 	ROM_REGION(0x80000, "maincpu", 0)
 	ROM_LOAD16_BYTE("wwp2080-7213-1.bin", 0x00000, 0x40000, CRC(95b4b518) SHA1(1ac64131508999a5206a5b3e3efbc965419eb247)) // IC86
@@ -605,5 +650,5 @@ ROM_END
 
 } // anonymous namespace
 
-GAMEL( 1997, cool104,  0,        sigmab88, sigmab88, sigmab88_state, init_cool104,  ROT0, "Sigma", "Cool 104", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND, layout_sigmab88 )
-GAMEL( 1997, freedeal, 0,        sigmab88, freedeal, sigmab88_state, init_freedeal, ROT0, "Sigma", "Free Deal Twin Jokers Progressive", MACHINE_NOT_WORKING, layout_sigmab88 )
+GAMEL( 1997, cool104,  0,        cool104,  sigmab88, sigmab88_state, init_cool104,  ROT0, "Sigma", "Cool 104", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND, layout_sigmab88 )
+GAMEL( 1997, freedeal, 0,        freedeal, freedeal, sigmab88_state, init_freedeal, ROT0, "Sigma", "Free Deal Twin Jokers Progressive", MACHINE_NOT_WORKING, layout_sigmab88 )
