@@ -58,85 +58,157 @@
 
 #pragma once
 
+#include "h16decode.h"
+
 class hd641016_device : public cpu_device
 {
 public:
-	enum
-	{
-		H16_PC,
-		H16_SSP,
-		H16_BSP,
-		H16_EBR,
-		H16_RBR,
-		H16_IBR,
-		H16_CBNR,
-		H16_SR,
-		H16_CCR,
-		H16_BMR,
-		H16_GBNR,
-		H16_VBNR,
-		H16_R0, H16_R1, H16_R2, H16_R3, H16_R4, H16_R5, H16_R6, H16_R7,
-		H16_R8, H16_R9, H16_R10, H16_R11, H16_R12, H16_R13, H16_R14,
-		H16_USP,
-		H16_CR0, H16_CR1, H16_CR2, H16_CR3, H16_CR4, H16_CR5, H16_CR6, H16_CR7,
-		H16_CR8, H16_CR9, H16_CR10, H16_CR11, H16_CR12, H16_CR13, H16_CR14, H16_CR15,
-		H16_PR0, H16_PR1, H16_PR2, H16_PR3, H16_PR4, H16_PR5, H16_PR6, H16_PR7,
-		H16_PR8, H16_PR9, H16_PR10, H16_PR11, H16_PR12, H16_PR13, H16_PR14, H16_PR15
-	};
-
-	// device type constructor
 	hd641016_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock);
 
+	auto reset_out_cb() { return m_reset_out.bind(); }
+
 protected:
-	// device-level overrides
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
-	// device_execute_interface overrides
-	virtual u64 execute_clocks_to_cycles(u64 clocks) const noexcept override { return (clocks + 2 - 1) / 2; }
-	virtual u64 execute_cycles_to_clocks(u64 cycles) const noexcept override { return (cycles * 2); }
+	virtual u64 execute_clocks_to_cycles(u64 clocks) const noexcept override { return (clocks + 1) / 2; }
+	virtual u64 execute_cycles_to_clocks(u64 cycles) const noexcept override { return cycles * 2; }
 	virtual void execute_run() override;
 
-	// device_disasm_interface overrides
 	virtual std::unique_ptr<util::disasm_interface> create_disassembler() override;
 
-	// device_memory_interface overrides
 	virtual space_config_vector memory_space_config() const override;
+	virtual bool memory_translate(int spacenum, int intention, offs_t &address, address_space *&target_space) override;
 
-	// device_state_interface overrides
 	virtual void state_string_export(const device_state_entry &entry, std::string &str) const override;
 
 private:
-	u8 global_bank_mask() const { return BIT(m_bmr, 4) ? 7 : (2 << (m_bmr & 3)) - 1; }
+	enum
+	{
+		H16_PC, H16_SP, H16_SSP, H16_BSP, H16_EBR, H16_RBR, H16_IBR, H16_CBNR,
+		H16_SR, H16_CCR, H16_BMR, H16_GBNR, H16_VBNR, H16_R0, H16_USP = H16_R0 + 16,
+		H16_ABR0, H16_ABR3 = H16_ABR0 + 3, H16_ARR0, H16_ARR3 = H16_ARR0 + 3,
+		H16_AWCR0, H16_AWCR3 = H16_AWCR0 + 3, H16_MCR, H16_PCR0
+	};
 
-	// internal maps
+	static constexpr int AS_RAM = 4;
+	static constexpr u16 FLAG_C = 0x01, FLAG_V = 0x02, FLAG_Z = 0x04, FLAG_N = 0x08, FLAG_X = 0x10;
+	static constexpr u16 SR_IF = 0x1000, SR_S = 0x2000, SR_T = 0x8000, SR_MASK = 0xb71f;
+	static constexpr u8 BMR_BANK_MODE = 0x10, BMR_RAM_LEVEL = 0x20, BMR_BANK_PERMIT = 0x40, BMR_RAM_ENABLE = 0x80;
+
+	static constexpr u32 size_mask(unsigned size) { return 0xffffffffU >> (32 - size * 8); }
+	static constexpr s32 signed_value(u32 value, unsigned size) { return s32(h16::sign_extend(value, size * 8)); }
+
+	struct bus_fault
+	{
+		u8 vector;
+		u16 access;
+		u32 fetch_address;
+	};
+
+	enum class bus_space { program, data };
+	enum class region { ram, io, external, unmapped };
+	struct bus_target
+	{
+		region type;
+		u8 select = 0;
+	};
+
+	struct operand
+	{
+		h16::ea_mode mode;
+		u8 size;
+		u32 value; // Register number, literal, or latched memory address
+	};
+
+	struct interrupt_request
+	{
+		u8 level, vector;
+	};
+
+	struct instruction_reader
+	{
+		hd641016_device &cpu;
+		u8 next_u8();
+	};
+
+	bool supervisor() const { return bool(m_sr & SR_S); }
+	u8 global_bank_mask() const { return (2U << (m_bmr & 3)) - 1; }
+	u8 global_bank() const { return m_gbnr & global_bank_mask(); }
+	u32 &bank_reg(unsigned bank, unsigned reg) { return m_ram_words[0xf0 - bank * 16 + reg]; }
+	u32 &reg(unsigned n) { return n == 15 && supervisor() ? m_ssp : bank_reg(global_bank(), n); }
+	u32 &sp() { return reg(15); }
+
 	void ram_map(address_map &map) ATTR_COLD;
 	void io_map(address_map &map) ATTR_COLD;
+	u16 cs_r(offs_t offset);
+	void cs_w(offs_t offset, u16 data, u16 mem_mask);
+	void log_peripheral_access(unsigned offset, bool write);
+	bool ram_contains(u32 address) const;
+	bool ram_bank_visible(u32 address) const;
+	bus_target bus_decode(u32 address, bus_space kind) const;
+	u32 transfer(u32 address, unsigned size, bool write, u32 value, bus_space kind);
+	u32 read_data(u32 address, unsigned size) { return transfer(address, size, false, 0, bus_space::data); }
+	void write_data(u32 address, unsigned size, u32 value) { transfer(address, size, true, value, bus_space::data); }
 
-	// address spaces
-	address_space_config m_program_config;
-	address_space_config m_data_config;
-	address_space_config m_io_config;
+	void branch(u32 target) { m_pc = target & h16::address_mask; }
+	void push(unsigned size, u32 value);
+	u32 pull(unsigned size);
+	void take_exception(u8 vector, u32 stacked_pc, const bus_fault *fault = nullptr, u8 level = 0);
+	void handle_bus_fault(const bus_fault &fault);
+	interrupt_request pending_interrupt() const;
+	TIMER_CALLBACK_MEMBER(release_reset);
+	[[noreturn]] void stop_unimplemented(const char *feature) const;
+
+	operand resolve(const h16::ea_spec &ea);
+	u32 read_operand(const operand &op);
+	void write_operand(const operand &op, u32 value);
+	u32 read_ea(const h16::ea_spec &ea) { return read_operand(resolve(ea)); }
+	bool condition(unsigned code) const;
+	void flags_nzvc(u32 result, unsigned size, bool overflow = false, bool carry = false);
+	u32 arithmetic(u32 lhs, u32 rhs, unsigned size, bool subtract, bool extend, bool compare, bool set_flags);
+	void execute_alu(const h16::decoded_instruction &insn);
+	void execute_shift(const h16::decoded_instruction &insn);
+	void execute_bit(const h16::decoded_instruction &insn);
+	void execute_muldiv(const h16::decoded_instruction &insn);
+	void execute_flow(const h16::decoded_instruction &insn);
+	void execute_multiple(const h16::decoded_instruction &insn);
+	void execute_bank(const h16::decoded_instruction &insn);
+	void execute_port_move(const h16::decoded_instruction &insn);
+	void execute_control(const h16::decoded_instruction &insn);
+	void execute_instruction(const h16::decoded_instruction &insn);
+	u32 control_read(u8 selector);
+	void control_write(u8 selector, u32 value);
+
+	const address_space_config m_program_config;
+	const address_space_config m_data_config;
+	const address_space_config m_io_config;
+	const address_space_config m_ram_config;
 	memory_access<24, 1, 0, ENDIANNESS_BIG>::specific m_program;
-	memory_access<24, 1, 0, ENDIANNESS_BIG>::cache m_cache;
-	memory_access<10, 2, 0, ENDIANNESS_BIG>::cache m_data;
-	memory_access<9, 2, 0, ENDIANNESS_BIG>::specific m_io;
+	memory_access<24, 1, 0, ENDIANNESS_BIG>::specific m_data;
+	memory_access<9, 1, 0, ENDIANNESS_BIG>::specific m_io;
+	memory_access<10, 2, 0, ENDIANNESS_BIG>::specific m_ram;
+	u32 *m_ram_words = nullptr;
+	devcb_write_line m_reset_out;
+	emu_timer *m_reset_timer = nullptr;
 
-	u32 m_pc;
-	u32 m_ssp;
-	u32 m_bsp;
-	u32 m_ebr;
-	u32 m_rbr;
-	u32 m_ibr;
-	u32 m_cbnr;
-	u16 m_sr;
-	u8 m_bmr;
-	u8 m_gbnr;
-	u8 m_vbnr;
-	s32 m_icount;
+	u32 m_pc = 0, m_ppc = 0;
+	u32 m_ssp = 0, m_bsp = 0, m_ebr = 0, m_rbr = 0, m_ibr = 0, m_cbnr = 0;
+	u16 m_sr = 0;
+	u8 m_bmr = 0, m_gbnr = 0, m_vbnr = 0;
+	u8 m_abr[4]{}, m_arr[4]{}, m_awcr[4]{};
+	u16 m_mcr = 0, m_pcr0 = 0;
+	bool m_reset_pending = false;
+	bool m_irq_inhibit = false;
+	bool m_exception_taken = false;
+	bool m_sleeping = false;
+	bool m_halted = false;
+	u8 m_peripheral_logged = 0;
+	int m_icount = 0;
+	std::array<u8, 96> m_instruction_bytes{};
+	unsigned m_instruction_length = 0;
 };
 
-// device type declaration
 DECLARE_DEVICE_TYPE(HD641016, hd641016_device)
 
 #endif // MAME_CPU_H16_HD641016_H

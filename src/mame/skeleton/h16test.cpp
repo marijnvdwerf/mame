@@ -18,16 +18,34 @@ public:
 	void h16test(machine_config &config);
 
 private:
+	virtual void machine_start() override ATTR_COLD;
+	virtual void machine_reset() override ATTR_COLD;
+
 	void common_map(address_map &map) ATTR_COLD;
 	void program_map(address_map &map) ATTR_COLD;
 	void data_map(address_map &map) ATTR_COLD;
 
 	void lane_w(offs_t offset, u16 data, u16 mem_mask);
 	u16 lane_trace_r(offs_t offset);
+	void cycle_marker_w(offs_t offset, u16 data, u16 mem_mask);
+	u16 cycle_delta_r();
 
 	required_device<hd641016_device> m_cpu;
 	std::array<u16, 8> m_lane_trace{};
+	std::array<u64, 3> m_cycle_marks{};
 };
+
+void h16test_state::machine_start()
+{
+	save_item(NAME(m_lane_trace));
+	save_item(NAME(m_cycle_marks));
+}
+
+void h16test_state::machine_reset()
+{
+	m_lane_trace.fill(0);
+	m_cycle_marks.fill(0);
+}
 
 void h16test_state::lane_w(offs_t offset, u16 data, u16 mem_mask)
 {
@@ -44,23 +62,40 @@ u16 h16test_state::lane_trace_r(offs_t offset)
 	return m_lane_trace[offset];
 }
 
+void h16test_state::cycle_marker_w(offs_t offset, u16 data, u16 mem_mask)
+{
+	m_cycle_marks[offset] = m_cpu->total_cycles();
+}
+
+u16 h16test_state::cycle_delta_r()
+{
+	return (m_cycle_marks[2] - m_cycle_marks[1]) - (m_cycle_marks[1] - m_cycle_marks[0]);
+}
+
 void h16test_state::common_map(address_map &map)
 {
+	map(0x000060, 0x00007f).ram().share("abs8");
+	map(0x000600, 0x0006ff).ram().share("abs16");
 	map(0x000800, 0x00ffff).rom().region("maincpu", 0x800);
 	map(0x080000, 0x1fffff).ram().share("work");
 	map(0x200000, 0x200007).w(FUNC(h16test_state::lane_w));
 	map(0x200010, 0x20001f).r(FUNC(h16test_state::lane_trace_r));
+	map(0x200020, 0x200025).w(FUNC(h16test_state::cycle_marker_w));
+	map(0x200026, 0x200027).r(FUNC(h16test_state::cycle_delta_r));
+	map(0x300000, 0x4fffff).ram().share("exhaustive");
 }
 
 void h16test_state::program_map(address_map &map)
 {
-	map(0x000000, 0x0003ff).rom().region("maincpu", 0);
+	map(0x000000, 0x00005f).rom().region("maincpu", 0);
+	map(0x000080, 0x0003ff).rom().region("maincpu", 0x80);
 	common_map(map);
 }
 
 void h16test_state::data_map(address_map &map)
 {
-	map(0x000000, 0x0003ff).rom().region("maincpu", 0x400);
+	map(0x000000, 0x00005f).rom().region("maincpu", 0x400);
+	map(0x000080, 0x0003ff).rom().region("maincpu", 0x480);
 	common_map(map);
 }
 

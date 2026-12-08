@@ -44330,6 +44330,10 @@ goupilg2
 @source:skeleton/grfd2301.cpp
 grfd2301
 
+// Local HD641016 validation subtarget
+@source:skeleton/h16test.cpp
+h16test
+
 @source:skeleton/happyvideo.cpp
 hppyvideo
 

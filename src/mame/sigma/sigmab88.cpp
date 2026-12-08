@@ -73,7 +73,7 @@ INPUT_PORTS_END
 
 void sigmab88_state::sigmab88(machine_config &config)
 {
-	HD641016(config, m_maincpu, XTAL(20'000'000)/2);
+	HD641016(config, m_maincpu, XTAL(20'000'000));
 	m_maincpu->set_addrmap(AS_PROGRAM, &sigmab88_state::h16_map);
 
 	PTM6840(config, "ptm", XTAL(20'000'000)/2/16);
