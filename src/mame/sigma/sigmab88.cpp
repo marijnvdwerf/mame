@@ -256,8 +256,11 @@ void sigmab88_state::palette_bank_w(offs_t offset, u16 data, u16 mem_mask)
 
 void sigmab88_state::display_pixel(bitmap_ind16 &bitmap, const rectangle &cliprect, int y, int x, u16 pixel, int layer)
 {
+	// The select lines choose a display mode. With both high, Crtc uploads
+	// the power-up colours at pen 0 and mirrors them at 0x1000.
+	static constexpr u16 palette_base[] = { 0x000, 0x100, 0x200, 0x000 };
 	if (cliprect.contains(x, y))
-		bitmap.pix(y, x) = (m_palette_bank << 8) | u8(pixel);
+		bitmap.pix(y, x) = palette_base[m_palette_bank] | u8(pixel);
 }
 
 u16 sigmab88_state::game_id_r(offs_t offset)
