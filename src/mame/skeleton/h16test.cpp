@@ -74,7 +74,6 @@ u16 h16test_state::cycle_delta_r()
 
 void h16test_state::common_map(address_map &map)
 {
-	map(0x000060, 0x00007f).ram().share("abs8");
 	map(0x000600, 0x0006ff).ram().share("abs16");
 	map(0x000800, 0x00ffff).rom().region("maincpu", 0x800);
 	map(0x080000, 0x1fffff).ram().share("work");
@@ -87,15 +86,15 @@ void h16test_state::common_map(address_map &map)
 
 void h16test_state::program_map(address_map &map)
 {
-	map(0x000000, 0x00005f).rom().region("maincpu", 0);
-	map(0x000080, 0x0003ff).rom().region("maincpu", 0x80);
+	map(0x000000, 0x0003ff).rom().region("maincpu", 0);
 	common_map(map);
 }
 
 void h16test_state::data_map(address_map &map)
 {
-	map(0x000000, 0x00005f).rom().region("maincpu", 0x400);
-	map(0x000080, 0x0003ff).rom().region("maincpu", 0x480);
+	map(0x000000, 0x000007).rom().region("maincpu", 0x400); // Reject reset from AS_DATA.
+	map(0x000060, 0x00007f).ram();
+	map(0x040000, 0x0403ff).rom().region("maincpu", 0x400); // fixture_ebr in layout.inc
 	common_map(map);
 }
 
